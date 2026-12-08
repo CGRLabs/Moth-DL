@@ -28,15 +28,6 @@ import type {
 import type { Database, Row, SqlValue } from './driver.js'
 import { getLogger } from '../util/logger.js'
 import { MediaRepository } from './mediaRepository.js'
-import type {
-  HuggingFaceDiffCounts,
-  HuggingFaceDiffStatus,
-  HuggingFaceFile,
-  HuggingFaceRepoRef,
-  HuggingFaceSavedRepoSummary
-} from '@shared/huggingFace.js'
-import { huggingFaceRepoUrl } from '@shared/huggingFace.js'
-import { randomUUID } from 'node:crypto'
 
 const log = getLogger('db.repo')
 
