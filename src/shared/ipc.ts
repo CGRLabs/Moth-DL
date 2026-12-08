@@ -29,6 +29,7 @@ import type {
   DownloadVerificationResult
 } from './types.js'
 import type { MediaMetadataPatch, MediaMetadataView, MediaWriteResult } from './media.js'
+import type { HuggingFaceAccessResult, HuggingFaceAuthStatus, HuggingFaceInspection } from './huggingFace.js'
 
 export const IpcChannel = {
   // --- downloads: lifecycle -------------------------------------------------
@@ -68,6 +69,14 @@ export const IpcChannel = {
   CreateQueuePlan: 'moth:queuePlan:create',
   CancelQueuePlan: 'moth:queuePlan:cancel',
   RemoveQueuePlan: 'moth:queuePlan:remove',
+  HuggingFaceInspect: 'moth:huggingFace:inspect',
+  HuggingFaceDownload: 'moth:huggingFace:download',
+  HuggingFaceStatus: 'moth:huggingFace:status',
+  HuggingFaceConnect: 'moth:huggingFace:connect',
+  HuggingFaceDisconnect: 'moth:huggingFace:disconnect',
+  HuggingFaceCheckAccess: 'moth:huggingFace:checkAccess',
+  HuggingFaceOpenTokenPage: 'moth:huggingFace:openTokenPage',
+  HuggingFaceOpenRepo: 'moth:huggingFace:openRepo',
   VerifyDownload: 'moth:download:verify',
   RevealFile: 'moth:download:revealFile',
   OpenContainingFolder: 'moth:download:openFolder',
@@ -355,6 +364,17 @@ export interface IpcInvokeMap {
   [IpcChannel.CreateQueuePlan]: { req: CreateQueuePlanRequest; res: QueuePlan[] }
   [IpcChannel.CancelQueuePlan]: { req: QueuePlanIdRequest; res: QueuePlan[] }
   [IpcChannel.RemoveQueuePlan]: { req: QueuePlanIdRequest; res: QueuePlan[] }
+  [IpcChannel.HuggingFaceInspect]: { req: { url: string }; res: HuggingFaceInspection }
+  [IpcChannel.HuggingFaceDownload]: {
+    req: { url: string; paths: string[]; plan?: Omit<CreateQueuePlanRequest, 'downloadIds'> }
+    res: { downloads: AddDownloadResult[]; plans: QueuePlan[] }
+  }
+  [IpcChannel.HuggingFaceStatus]: { req: void; res: HuggingFaceAuthStatus }
+  [IpcChannel.HuggingFaceConnect]: { req: { token: string }; res: HuggingFaceAuthStatus }
+  [IpcChannel.HuggingFaceDisconnect]: { req: void; res: HuggingFaceAuthStatus }
+  [IpcChannel.HuggingFaceCheckAccess]: { req: { url: string }; res: HuggingFaceAccessResult }
+  [IpcChannel.HuggingFaceOpenTokenPage]: { req: void; res: void }
+  [IpcChannel.HuggingFaceOpenRepo]: { req: { url: string }; res: void }
   [IpcChannel.VerifyDownload]: { req: { id: DownloadId }; res: DownloadVerificationResult }
   [IpcChannel.RevealFile]: { req: { id: DownloadId }; res: boolean }
   [IpcChannel.OpenContainingFolder]: { req: { id: DownloadId }; res: boolean }

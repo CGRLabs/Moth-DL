@@ -317,7 +317,8 @@ export function SettingsDialog({ settings, developerMode, onDeveloperModeChange,
         theme: draft.theme,
         accentColor: draft.accentColor,
         logLevel: draft.logLevel,
-        confirmOnRemove: draft.confirmOnRemove
+        confirmOnRemove: draft.confirmOnRemove,
+        huggingFaceIntegration: draft.huggingFaceIntegration
       })
       onSaved(next)
       onClose()
@@ -484,9 +485,15 @@ export function SettingsDialog({ settings, developerMode, onDeveloperModeChange,
         />
         <Toggle
           label="Confirm before clearing completed downloads"
-          hint="Shows a confirmation before Clear done removes completed entries from the list. Downloaded files are kept."
+          hint="Shows a confirmation before Clear done removes finished entries from the list. Downloaded files are kept."
           checked={draft.confirmOnRemove}
           onChange={(value) => set('confirmOnRemove', value)}
+        />
+        <Toggle
+          label="Enable Hugging Face section"
+          hint="Adds a dedicated browser for Hugging Face models and datasets with file selection and size filters."
+          checked={draft.huggingFaceIntegration}
+          onChange={(value) => set('huggingFaceIntegration', value)}
         />
       </Section>
 

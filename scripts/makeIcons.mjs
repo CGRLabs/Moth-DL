@@ -10,17 +10,20 @@ import { writeFileSync, readFileSync, mkdirSync, rmSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { decodePng } from './pngDecoder.mjs'
-import { downscaleBox, encodePng, writeIco } from './iconEncoder.mjs'
+import { cropToSquareContent, downscaleBox, encodePng, writeIco } from './iconEncoder.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const resources = join(here, '..', 'resources')
 mkdirSync(resources, { recursive: true })
 
-const source = decodePng(readFileSync(join(resources, 'newmothicon.png')))
-if (source.width !== source.height) {
-  throw new Error(`makeIcons: brand source must be square (got ${source.width}x${source.height})`)
+const decoded = decodePng(readFileSync(join(resources, 'newmothicon.png')))
+if (decoded.width !== decoded.height) {
+  throw new Error(`makeIcons: brand source must be square (got ${decoded.width}x${decoded.height})`)
 }
-console.log(`source newmothicon.png (${source.width}x${source.height})`)
+const source = cropToSquareContent(decoded)
+console.log(
+  `source newmothicon.png (${decoded.width}x${decoded.height}), artwork ${source.width}x${source.width}`
+)
 
 const targets = [
   { file: 'icon.png', size: 256 },

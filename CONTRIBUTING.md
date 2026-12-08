@@ -128,6 +128,13 @@ node scripts/moth.mjs add <url> --format video         # queue a URL
 node scripts/moth.mjs list                             # all downloads
 node scripts/moth.mjs get <id>                         # one download
 node scripts/moth.mjs wait <id> --timeout 120000       # block until terminal
+node scripts/moth.mjs plan list                        # run plans and their status
+node scripts/moth.mjs plan focus --downloads=id1,id2   # promote a set, hold other queued work
+node scripts/moth.mjs plan create --downloads=id1,id2 --start=2026-12-09T22:00:00 --duration=480
+node scripts/moth.mjs plan cancel <plan-id>            # release reserved downloads
+node scripts/moth.mjs hf status                        # Hugging Face connection status
+node scripts/moth.mjs hf inspect <huggingface-url>     # metadata, folders, files, gate state
+node scripts/moth.mjs hf download <url> --paths=a,b    # stage selected files; add --focus for a session
 node scripts/moth.mjs boot                             # scratch-profile app, prints { pid, port, token, profile }
 node scripts/moth.mjs kill --pid <n>                   # stop a booted app
 node scripts/moth.mjs run <url> --expect-sha256 <hex>  # boot + add + wait + verify + teardown in one call

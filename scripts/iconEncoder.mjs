@@ -64,6 +64,49 @@ export function encodePng(width, height, rgba) {
 }
 
 /**
+ * Crops a decoded PNG to the bounding box of its visible pixels and pads that
+ * box to a square. The brand source may be exported on a much larger canvas
+ * than its artwork; resampling the whole canvas would shrink the moth into a
+ * corner of every generated icon instead of filling the tile.
+ *
+ * @param {{ width: number, height: number, rgba: Buffer }} image
+ * @returns {{ width: number, height: number, rgba: Buffer }}
+ */
+export function cropToSquareContent(image) {
+  const { width, height, rgba } = image
+  let minX = width
+  let minY = height
+  let maxX = -1
+  let maxY = -1
+
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      if (rgba[(y * width + x) * 4 + 3] === 0) continue
+      if (x < minX) minX = x
+      if (x > maxX) maxX = x
+      if (y < minY) minY = y
+      if (y > maxY) maxY = y
+    }
+  }
+  if (maxX < 0) throw new Error('cropToSquareContent: source has no visible pixels')
+
+  const contentWidth = maxX - minX + 1
+  const contentHeight = maxY - minY + 1
+  const size = Math.max(contentWidth, contentHeight)
+  const padX = Math.floor((size - contentWidth) / 2)
+  const padY = Math.floor((size - contentHeight) / 2)
+  const cropped = Buffer.alloc(size * size * 4)
+
+  for (let y = 0; y < contentHeight; y += 1) {
+    const from = ((minY + y) * width + minX) * 4
+    const to = ((padY + y) * size + padX) * 4
+    rgba.copy(cropped, to, from, from + contentWidth * 4)
+  }
+
+  return { width: size, height: size, rgba: cropped }
+}
+
+/**
  * Area-average (box-filter) downscale of a square RGBA image.
  *
  * Box is the correct filter for shrinking: every source texel contributes to

@@ -1,16 +1,33 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { Download, QueuePlan } from '@shared/types.js'
+import type { Download, QueuePlan, QueuePlanMode } from '@shared/types.js'
 import { formatBytes } from '../lib/format.js'
-import { IconClock, IconClose, IconPlay, IconPlus, IconTrash } from './Icons.js'
+import { IconClock, IconClose, IconGauge, IconMoon, IconPlay, IconPlus, IconTrash } from './Icons.js'
 
 interface Props {
   downloads: Download[]
   notify: (kind: 'success' | 'error' | 'info', message: string) => void
 }
 
+type Preset = 'tonight' | 'weekend' | 'custom'
+
 function localDateTimeValue(date: Date): string {
   const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
   return local.toISOString().slice(0, 16)
+}
+
+function nextAt(hour: number): number {
+  const date = new Date()
+  date.setHours(hour, 0, 0, 0)
+  if (date.getTime() <= Date.now()) date.setDate(date.getDate() + 1)
+  return date.getTime()
+}
+
+function nextWeekend(): number {
+  const date = new Date()
+  const days = (6 - date.getDay() + 7) % 7 || 7
+  date.setDate(date.getDate() + days)
+  date.setHours(9, 0, 0, 0)
+  return date.getTime()
 }
 
 function statusLabel(plan: QueuePlan): string {
@@ -36,11 +53,13 @@ export function QueuePlansView({ downloads, notify }: Props): React.ReactElement
   const [plans, setPlans] = useState<QueuePlan[]>([])
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [name, setName] = useState('')
-  const [startsAt, setStartsAt] = useState(() => localDateTimeValue(new Date(Date.now() + 5 * 60_000)))
+  const [preset, setPreset] = useState<Preset>('tonight')
+  const [startsAt, setStartsAt] = useState(() => localDateTimeValue(new Date(nextAt(22))))
   const [durationChoice, setDurationChoice] = useState<'120' | '240' | '480' | '720' | 'custom'>('480')
   const [customHours, setCustomHours] = useState(8)
+  const [mode, setMode] = useState<QueuePlanMode>('window')
   const [strategy, setStrategy] = useState<'queue-order' | 'smallest-first'>('queue-order')
-  const [endAction, setEndAction] = useState<'pause' | 'continue'>('pause')
+  const [endAction, setEndAction] = useState<'pause' | 'continue'>('continue')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const durationMinutes = durationChoice === 'custom' ? Math.round(customHours * 60) : Number(durationChoice)
@@ -61,7 +80,7 @@ export function QueuePlansView({ downloads, notify }: Props): React.ReactElement
           if (live) setPlans(next)
         })
         .catch((error: unknown) => {
-          if (live) notify('error', `Could not load queue plans: ${messageOf(error)}`)
+          if (live) notify('error', `Could not load plans: ${messageOf(error)}`)
         })
         .finally(() => {
           if (live) setLoading(false)
@@ -75,6 +94,18 @@ export function QueuePlansView({ downloads, notify }: Props): React.ReactElement
     }
   }, [notify])
 
+  const applyPreset = (next: Preset): void => {
+    setPreset(next)
+    if (next === 'tonight') {
+      setStartsAt(localDateTimeValue(new Date(nextAt(22))))
+      setDurationChoice('480')
+    } else if (next === 'weekend') {
+      setStartsAt(localDateTimeValue(new Date(nextWeekend())))
+      setDurationChoice('custom')
+      setCustomHours(48)
+    }
+  }
+
   const toggleDownload = (id: string): void => {
     setSelectedIds((current) => current.includes(id)
       ? current.filter((selected) => selected !== id)
@@ -85,7 +116,7 @@ export function QueuePlansView({ downloads, notify }: Props): React.ReactElement
     event.preventDefault()
     const startMillis = new Date(startsAt).getTime()
     if (!Number.isFinite(startMillis)) {
-      notify('error', 'Choose a valid plan start time.')
+      notify('error', 'Choose a valid start time.')
       return
     }
     if (!Number.isFinite(durationMinutes) || durationMinutes < 1 || durationMinutes > 43_200) {
@@ -95,19 +126,20 @@ export function QueuePlansView({ downloads, notify }: Props): React.ReactElement
     setSaving(true)
     try {
       const next = await window.moth.invoke.createQueuePlan({
-        name: name.trim() || 'Overnight downloads',
+        name: name.trim() || (mode === 'focus' ? 'Focus session' : 'Run window'),
         downloadIds: selectedIds,
         startsAt: startMillis,
         durationMinutes,
+        mode,
         strategy,
         endAction
       })
       setPlans(next)
       setName('')
       setSelectedIds([])
-      notify('success', 'Queue plan created.')
+      notify('success', mode === 'focus' ? 'Focus session created.' : 'Run window created.')
     } catch (error) {
-      notify('error', `Could not create queue plan: ${messageOf(error)}`)
+      notify('error', `Could not create plan: ${messageOf(error)}`)
     } finally {
       setSaving(false)
     }
@@ -130,14 +162,16 @@ export function QueuePlansView({ downloads, notify }: Props): React.ReactElement
     }
   }
 
+  const focus = mode === 'focus'
+
   return (
     <section className="mx-auto max-w-[1000px] px-5 py-6 sm:px-8">
       <header className="mb-5 border-b border-line pb-4">
         <p className="text-[10.5px] font-semibold uppercase tracking-wider text-muted">Queue scheduling</p>
-        <h1 className="mt-1 text-lg font-semibold text-ink">Download plans</h1>
+        <h1 className="mt-1 text-lg font-semibold text-ink">Run plans</h1>
         <p className="mt-1 max-w-3xl text-[12px] leading-relaxed text-muted">
-          Schedule a group of downloads to run later. Choose the order and whether unfinished files
-          should pause when time is up.
+          Give a set of downloads a turn. A window puts them first; focus also holds other queued work
+          back. Downloads already running are never paused.
         </p>
       </header>
 
@@ -146,9 +180,76 @@ export function QueuePlansView({ downloads, notify }: Props): React.ReactElement
           <div className="mb-3 flex items-center gap-2">
             <span className="grid size-6 place-items-center rounded-full bg-[color:var(--surface-3)] text-[10px] font-bold text-ink-2">1</span>
             <div>
-              <h2 className="text-[13px] font-semibold text-ink">When should it run?</h2>
-              <p className="text-[10px] text-muted">Moth must be running at the scheduled time.</p>
+              <h2 className="text-[13px] font-semibold text-ink">What should this plan do?</h2>
+              <p className="text-[10px] text-muted">Both modes put your selection at the front of the queue.</p>
             </div>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <button
+              type="button"
+              aria-pressed={mode === 'window'}
+              onClick={() => setMode('window')}
+              className={`rounded-lg border p-3 text-left transition-colors ${
+                mode === 'window'
+                  ? 'border-[color:var(--color-brand-500)] bg-[color:var(--surface-3)]'
+                  : 'border-line hover:bg-[color:var(--surface-3)]'
+              }`}
+            >
+              <span className="flex items-center gap-1.5 text-[12px] font-semibold text-ink">
+                <IconClock size={14} /> Run window
+              </span>
+              <span className="mt-1 block text-[10px] leading-relaxed text-muted">
+                Selected downloads go first. Other queued work can still use free slots.
+              </span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={mode === 'focus'}
+              onClick={() => setMode('focus')}
+              className={`rounded-lg border p-3 text-left transition-colors ${
+                mode === 'focus'
+                  ? 'border-[color:var(--color-brand-500)] bg-[color:var(--surface-3)]'
+                  : 'border-line hover:bg-[color:var(--surface-3)]'
+              }`}
+            >
+              <span className="flex items-center gap-1.5 text-[12px] font-semibold text-ink">
+                <IconGauge size={14} /> Focus session
+              </span>
+              <span className="mt-1 block text-[10px] leading-relaxed text-muted">
+                Selected downloads go first and other queued work waits. Active transfers keep running.
+              </span>
+            </button>
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-line bg-[color:var(--surface-2)] p-4">
+          <div className="mb-3 flex items-center gap-2">
+            <span className="grid size-6 place-items-center rounded-full bg-[color:var(--surface-3)] text-[10px] font-bold text-ink-2">2</span>
+            <div>
+              <h2 className="text-[13px] font-semibold text-ink">When should it run?</h2>
+              <p className="text-[10px] text-muted">Moth must be open at the start time. Presets are shortcuts, not schedules.</p>
+            </div>
+          </div>
+          <div className="mb-3 flex flex-wrap gap-1.5">
+            {([
+              ['tonight', 'Tonight', IconMoon],
+              ['weekend', 'Weekend', IconClock],
+              ['custom', 'Custom', IconPlay]
+            ] as const).map(([value, label, Icon]) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={preset === value}
+                onClick={() => applyPreset(value)}
+                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[10px] font-medium transition-colors ${
+                  preset === value
+                    ? 'border-[color:var(--color-brand-500)] bg-[color:var(--surface-3)] text-ink'
+                    : 'border-line text-muted hover:bg-[color:var(--surface-3)] hover:text-ink'
+                }`}
+              >
+                <Icon size={12} /> {label}
+              </button>
+            ))}
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="text-[11px] font-medium text-ink-2">
@@ -157,7 +258,10 @@ export function QueuePlansView({ downloads, notify }: Props): React.ReactElement
                 type="datetime-local"
                 required
                 value={startsAt}
-                onChange={(event) => setStartsAt(event.target.value)}
+                onChange={(event) => {
+                  setStartsAt(event.target.value)
+                  setPreset('custom')
+                }}
                 className="mt-1.5 w-full rounded-md border border-line bg-[color:var(--surface)] px-2.5 py-2 text-[12px] text-ink"
               />
             </label>
@@ -175,7 +279,10 @@ export function QueuePlansView({ downloads, notify }: Props): React.ReactElement
                     key={value}
                     type="button"
                     aria-pressed={durationChoice === value}
-                    onClick={() => setDurationChoice(value)}
+                    onClick={() => {
+                      setDurationChoice(value)
+                      setPreset('custom')
+                    }}
                     className={`rounded-md border px-2.5 py-1.5 text-[10px] font-medium transition-colors ${
                       durationChoice === value
                         ? 'border-[color:var(--color-brand-500)] bg-[color:var(--surface-3)] text-ink'
@@ -208,15 +315,15 @@ export function QueuePlansView({ downloads, notify }: Props): React.ReactElement
 
         <section className="rounded-xl border border-line bg-[color:var(--surface-2)] p-4">
           <div className="mb-3 flex items-center gap-2">
-            <span className="grid size-6 place-items-center rounded-full bg-[color:var(--surface-3)] text-[10px] font-bold text-ink-2">2</span>
+            <span className="grid size-6 place-items-center rounded-full bg-[color:var(--surface-3)] text-[10px] font-bold text-ink-2">3</span>
             <div>
-              <h2 className="text-[13px] font-semibold text-ink">Choose what happens</h2>
+              <h2 className="text-[13px] font-semibold text-ink">Choose the details</h2>
               <p className="text-[10px] text-muted">These rules only apply to downloads selected below.</p>
             </div>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="text-[11px] font-medium text-ink-2">
-              Download order
+              Order within the plan
               <select
                 value={strategy}
                 onChange={(event) => setStrategy(event.target.value as typeof strategy)}
@@ -227,14 +334,14 @@ export function QueuePlansView({ downloads, notify }: Props): React.ReactElement
               </select>
             </label>
             <label className="text-[11px] font-medium text-ink-2">
-              At the end of the time window
+              At the end of the window
               <select
                 value={endAction}
                 onChange={(event) => setEndAction(event.target.value as typeof endAction)}
                 className="mt-1.5 w-full rounded-md border border-line bg-[color:var(--surface)] px-2.5 py-2 text-[11px] text-ink"
               >
-                <option value="pause">Pause unfinished downloads</option>
                 <option value="continue">Let unfinished downloads continue</option>
+                <option value="pause">Pause unfinished downloads</option>
               </select>
             </label>
           </div>
@@ -244,7 +351,7 @@ export function QueuePlansView({ downloads, notify }: Props): React.ReactElement
               value={name}
               onChange={(event) => setName(event.target.value)}
               maxLength={80}
-              placeholder="Overnight downloads"
+              placeholder={focus ? 'Focus session' : 'Run window'}
               className="mt-1.5 w-full rounded-md border border-line bg-[color:var(--surface)] px-2.5 py-2 text-[11px] text-ink"
             />
           </label>
@@ -253,7 +360,7 @@ export function QueuePlansView({ downloads, notify }: Props): React.ReactElement
         <section className="rounded-xl border border-line bg-[color:var(--surface-2)] p-4">
           <div className="mb-3 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              <span className="grid size-6 place-items-center rounded-full bg-[color:var(--surface-3)] text-[10px] font-bold text-ink-2">3</span>
+              <span className="grid size-6 place-items-center rounded-full bg-[color:var(--surface-3)] text-[10px] font-bold text-ink-2">4</span>
               <div>
                 <h2 className="text-[13px] font-semibold text-ink">Select downloads</h2>
                 <p className="text-[10px] text-muted">Choose queued or paused items to include.</p>
@@ -295,12 +402,12 @@ export function QueuePlansView({ downloads, notify }: Props): React.ReactElement
             </div>
           ) : (
             <p className="rounded-lg border border-dashed border-line px-3 py-4 text-center text-[11px] text-muted">
-              There are no queued or paused downloads to schedule.
+              There are no queued or paused downloads to plan.
             </p>
           )}
           {eligible.some((download) => reservedBy.has(download.id)) ? (
             <p className="mt-2 text-[10px] text-muted">
-              Items already in a scheduled or running plan are unavailable until that plan is canceled or finished.
+              Items in a scheduled or running plan are unavailable until that plan is canceled or finished.
             </p>
           ) : null}
         </section>
@@ -311,13 +418,19 @@ export function QueuePlansView({ downloads, notify }: Props): React.ReactElement
             <p className="mt-1 text-[11px] font-medium text-ink">
               {selectedIds.length === 0
                 ? 'Select at least one download to continue.'
-                : `${selectedIds.length} download${selectedIds.length === 1 ? '' : 's'} · ${formatDuration(durationMinutes)} · ${strategy === 'smallest-first' ? 'smallest first' : 'your queue order'}`}
+                : `${selectedIds.length} download${selectedIds.length === 1 ? '' : 's'} · ${formatDuration(durationMinutes)} · ${
+                    focus ? 'focus session' : strategy === 'smallest-first' ? 'smallest first' : 'your queue order'
+                  }`}
             </p>
             <p className="mt-0.5 text-[10px] text-muted">
               {Number.isFinite(new Date(startsAt).getTime()) ? new Date(startsAt).toLocaleString() : 'Choose a start time'}
               {selectedIds.length > 0 ? ` · ${endAction === 'pause' ? 'pause unfinished at end' : 'continue unfinished normally'}` : ''}
             </p>
-            <p className="mt-1 text-[10px] text-muted">Plans set queue order, not bandwidth. Existing speed limits still apply.</p>
+            <p className="mt-1 text-[10px] text-muted">
+              {focus
+                ? 'Other queued downloads wait; active transfers keep running.'
+                : 'Plans set queue order, not bandwidth. Speed limits still apply.'}
+            </p>
           </div>
           <button
             type="submit"
@@ -325,7 +438,7 @@ export function QueuePlansView({ downloads, notify }: Props): React.ReactElement
             className="btn-primary inline-flex shrink-0 items-center gap-1.5 rounded-md px-3.5 py-2 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-50"
           >
             <IconPlus size={13} />
-            {saving ? 'Creating…' : 'Create plan'}
+            {saving ? 'Creating…' : focus ? 'Start focus' : 'Create window'}
           </button>
         </section>
       </form>
@@ -336,22 +449,25 @@ export function QueuePlansView({ downloads, notify }: Props): React.ReactElement
           <p className="py-5 text-center text-[11px] text-muted">Loading plans…</p>
         ) : plans.length === 0 ? (
           <p className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-[11px] text-muted">
-            No plans yet. Create one to schedule a group of downloads.
+            No plans yet. Create a window or focus session above.
           </p>
         ) : (
           <div className="space-y-2">
             {plans.map((plan) => (
               <article key={plan.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-[color:var(--surface-2)] p-3">
-                <IconClock size={16} />
+                {plan.mode === 'focus' ? <IconGauge size={16} /> : <IconClock size={16} />}
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="truncate text-[12px] font-semibold text-ink">{plan.name}</h3>
                     <span className="rounded-full bg-[color:var(--surface-3)] px-2 py-0.5 text-[9px] font-semibold text-muted">
                       {statusLabel(plan)}
                     </span>
+                    <span className="rounded-full bg-[color:var(--color-info-soft)] px-2 py-0.5 text-[9px] font-semibold text-[color:var(--color-info)]">
+                      {plan.mode === 'focus' ? 'Focus' : 'Window'}
+                    </span>
                   </div>
                   <p className="mt-1 text-[10px] text-muted">
-                    {new Date(plan.startsAt).toLocaleString()} · {formatDuration(plan.durationMinutes)} · {plan.downloadIds.length} downloads
+                    {new Date(plan.startsAt).toLocaleString()} → {new Date(plan.startsAt + plan.durationMinutes * 60_000).toLocaleString()} · {plan.downloadIds.length} downloads
                   </p>
                   <p className="text-[10px] text-muted">
                     {plan.strategy === 'smallest-first' ? 'Smallest files first' : 'Existing queue priority'} ·{' '}

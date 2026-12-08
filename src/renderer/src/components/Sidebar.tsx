@@ -10,6 +10,7 @@ import {
   IconBrowser,
   IconClock,
   IconFolder,
+  IconHuggingFace,
   IconPause,
   IconPlay,
   IconQueue,
@@ -19,7 +20,7 @@ import {
 } from './Icons.js'
 import { LogoThumb } from './LogoThumb.js'
 
-export type SidebarView = 'queue' | 'files' | 'browser' | 'plans'
+export type SidebarView = 'queue' | 'files' | 'browser' | 'plans' | 'huggingface'
 export type FileCategoryFilter = DownloadCategory | 'all'
 
 interface Props {
@@ -36,9 +37,13 @@ interface Props {
   onRescan: () => void
   onOpenSettings: () => void
   disk: DiskUsage | null | undefined
+  huggingFaceEnabled: boolean
 }
 
 export function Sidebar(props: Props): React.ReactElement {
+  const hasFiles =
+    props.completedCount > 0 || Object.values(props.categoryCounts).some((count) => (count ?? 0) > 0)
+
   return (
     <aside className="flex w-60 shrink-0 flex-col border-r border-line bg-[color:var(--surface-2)]">
       <div className="flex shrink-0 items-center gap-2 px-3 pb-1 pt-3">
@@ -72,35 +77,47 @@ export function Sidebar(props: Props): React.ReactElement {
           >
             <IconFolder size={15} />
           </NavAction>
-          <div className="ml-3 border-l border-line pl-2">
-            {([
-              ['audio', 'Music'],
-              ['video', 'Video'],
-              ['image', 'Images'],
-              ['document', 'Documents'],
-              ['archive', 'Archives'],
-              ['executable', 'Executables'],
-              ['installer', 'Installers'],
-              ['other', 'Other']
-            ] as const).map(([category, label]) => {
-              const CategoryIcon = CATEGORY_ICON[category]
-              return (
-                <NavAction
-                  key={category}
-                  active={props.view === 'files' && props.categoryFilter === category}
-                  label={label}
-                  count={props.categoryCounts[category] ?? 0}
-                  onClick={() => props.onSelectCategory(category)}
-                  compact
-                >
-                  <CategoryIcon size={13} />
-                </NavAction>
-              )
-            })}
-          </div>
+          {/* An empty library has no categories to browse; keep first-run lean. */}
+          {hasFiles || props.view === 'files' ? (
+            <div className="ml-3 border-l border-line pl-2">
+              {([
+                ['audio', 'Music'],
+                ['video', 'Video'],
+                ['image', 'Images'],
+                ['document', 'Documents'],
+                ['archive', 'Archives'],
+                ['executable', 'Executables'],
+                ['installer', 'Installers'],
+                ['other', 'Other']
+              ] as const).map(([category, label]) => {
+                const CategoryIcon = CATEGORY_ICON[category]
+                return (
+                  <NavAction
+                    key={category}
+                    active={props.view === 'files' && props.categoryFilter === category}
+                    label={label}
+                    count={props.categoryCounts[category] ?? 0}
+                    onClick={() => props.onSelectCategory(category)}
+                    compact
+                  >
+                    <CategoryIcon size={13} />
+                  </NavAction>
+                )
+              })}
+            </div>
+          ) : null}
         </Section>
 
         <Section label="Connect">
+          {props.huggingFaceEnabled ? (
+            <NavAction
+              active={props.view === 'huggingface'}
+              label="Hugging Face"
+              onClick={() => props.onSelectView('huggingface')}
+            >
+              <IconHuggingFace size={15} />
+            </NavAction>
+          ) : null}
           <NavAction
             active={props.view === 'browser'}
             label="Browser Integration"
@@ -110,30 +127,32 @@ export function Sidebar(props: Props): React.ReactElement {
           </NavAction>
         </Section>
 
-        <Section label="Queue actions">
-          <div className="mt-1 grid grid-cols-2 gap-1">
-            <ToolAction label="Pause all downloads" onClick={props.onPauseAll}>
-              <IconPause size={12} />
-              Pause all
-            </ToolAction>
-            <ToolAction label="Resume all downloads" onClick={props.onResumeAll}>
-              <IconPlay size={12} />
-              Resume all
-            </ToolAction>
-            <ToolAction label="Re-check partial files on disk" onClick={props.onRescan}>
-              <IconRefresh size={12} />
-              Check files
-            </ToolAction>
-            <ToolAction
-              label="Clear completed downloads"
-              onClick={props.onClearCompleted}
-              disabled={props.completedCount === 0}
-            >
-              <IconTrash size={12} />
-              Clear done
-            </ToolAction>
-          </div>
-        </Section>
+        {props.queueCount > 0 ? (
+          <Section label="Queue actions">
+            <div className="mt-1 grid grid-cols-2 gap-1">
+              <ToolAction label="Pause all downloads" onClick={props.onPauseAll}>
+                <IconPause size={12} />
+                Pause all
+              </ToolAction>
+              <ToolAction label="Resume all downloads" onClick={props.onResumeAll}>
+                <IconPlay size={12} />
+                Resume all
+              </ToolAction>
+              <ToolAction label="Re-check partial files on disk" onClick={props.onRescan}>
+                <IconRefresh size={12} />
+                Check files
+              </ToolAction>
+              <ToolAction
+                label="Clear completed downloads"
+                onClick={props.onClearCompleted}
+                disabled={props.completedCount === 0}
+              >
+                <IconTrash size={12} />
+                Clear done
+              </ToolAction>
+            </div>
+          </Section>
+        ) : null}
 
         <Section label="Preferences">
           <button

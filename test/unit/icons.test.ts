@@ -12,7 +12,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { decodePng } from '../../scripts/pngDecoder.mjs'
-import { downscaleBox, encodePng } from '../../scripts/iconEncoder.mjs'
+import { cropToSquareContent, downscaleBox, encodePng } from '../../scripts/iconEncoder.mjs'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const RES = join(REPO_ROOT, 'resources')
@@ -38,11 +38,11 @@ const EMITTED_PNGS: EmittedPng[] = [
 const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256]
 
 describe('moth icon pipeline', () => {
-  it('decodes the new Moth icon source as 380x380 RGBA', () => {
+  it('decodes the new Moth icon source as 1188x1188 RGBA', () => {
     const source = decodePng(readFileSync(join(RES, 'newmothicon.png')))
-    expect(source.width).toBe(380)
-    expect(source.height).toBe(380)
-    expect(source.rgba.length).toBe(380 * 380 * 4)
+    expect(source.width).toBe(1188)
+    expect(source.height).toBe(1188)
+    expect(source.rgba.length).toBe(1188 * 1188 * 4)
   })
 
   it('round-trips decode→encode→decode pixel-identical', () => {
@@ -85,11 +85,22 @@ describe('moth icon pipeline', () => {
   })
 
   it('uses the same new artwork in every generated icon', () => {
-    const source = decodePng(readFileSync(join(RES, 'newmothicon.png')))
+    // The source canvas is larger than the artwork; generators crop to the
+    // visible pixels before resampling so the moth fills the whole tile.
+    const source = cropToSquareContent(decodePng(readFileSync(join(RES, 'newmothicon.png'))))
     for (const target of EMITTED_PNGS) {
       const expected = downscaleBox(source.rgba, source.width, target.size)
       const emitted = decodePng(readFileSync(target.path))
       expect(emitted.rgba.equals(expected), target.path).toBe(true)
+    }
+  })
+
+  it('fills the icon tile instead of shrinking the art into a corner', () => {
+    for (const target of EMITTED_PNGS) {
+      const { width, height, rgba } = decodePng(readFileSync(target.path))
+      const centreAlpha = rgba[((height >> 1) * width + (width >> 1)) * 4 + 3]
+      expect(centreAlpha, target.path).toBeGreaterThan(0)
+      expect(rgba[3], target.path).toBeGreaterThan(0)
     }
   })
 

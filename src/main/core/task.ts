@@ -53,6 +53,11 @@ export interface TaskContext {
   beforeFinalize?: (id: DownloadId, partialPath: string) => Promise<boolean | void>
   /** Emitted with (id, finalPath) once the file is on disk. */
   onCompleted?: (id: DownloadId, finalPath: string) => Promise<void>
+  /**
+   * Resolves credentials at request time so tokens never enter the persisted
+   * download row. Called for every probe and range request.
+   */
+  authHeaders?: (url: string) => Record<string, string> | null
 
   /** Emits progress/finished/failed events to the engine. */
   emit: (event: TaskEvent) => void
@@ -532,12 +537,12 @@ export class DownloadTask {
               end: requestEnd,
               etag: this.download.etag,
               lastModified: this.download.lastModified,
-              headers: this.download.headers,
+              headers: this.requestHeaders(),
               signal: this.abort.signal
             })
           : await openFile({
               url: this.download.finalUrl ?? this.download.url,
-              headers: this.download.headers,
+              headers: this.requestHeaders(),
               signal: this.abort.signal
             })
 
@@ -878,9 +883,16 @@ export class DownloadTask {
     this.ctx.emit({ type: 'status', id: this.id, status })
   }
 
+  private requestHeaders(): Record<string, string> {
+    return {
+      ...this.download.headers,
+      ...(this.ctx.authHeaders?.(this.download.url) ?? {})
+    }
+  }
+
   private clientOptions(): ClientOptions {
     return {
-      headers: this.download.headers,
+      headers: this.requestHeaders(),
       userAgent: undefined
     }
   }

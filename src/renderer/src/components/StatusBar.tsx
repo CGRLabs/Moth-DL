@@ -8,8 +8,8 @@
 
 import type { EngineStats } from '@shared/types.js'
 import { formatBytes, formatDuration, formatRate } from '../lib/format.js'
-import type { Toast } from '../hooks/useMothStore.js'
-import { IconAlert, IconCheck, IconClock } from './Icons.js'
+import type { CompletionNotice, Toast } from '../hooks/useMothStore.js'
+import { IconAlert, IconCheck, IconClock, IconClose } from './Icons.js'
 
 interface StatusProps {
   stats: EngineStats | null
@@ -94,6 +94,48 @@ function Stat({
   )
 }
 
+/**
+ * Sticky completion notice. Windows toasts can be hidden by Focus Assist or
+ * Action Center settings; this stays in the app until the user clears it.
+ */
+export function CompletionBanner({
+  notice,
+  onDismiss
+}: {
+  notice: CompletionNotice
+  onDismiss: () => void
+}): React.ReactElement {
+  return (
+    <div
+      role="status"
+      aria-live="assertive"
+      data-status={notice.kind === 'error' ? 'failed' : 'completed'}
+      className="mx-3 mb-2 flex shrink-0 items-center gap-2.5 rounded-lg border border-[color:var(--line-strong)] bg-[color:var(--surface-3)] px-3 py-2 shadow-lg"
+    >
+      <span className="shrink-0 text-[color:var(--tone-fg)]">
+        {notice.kind === 'error' ? <IconAlert size={15} /> : <IconCheck size={15} />}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[11px] font-semibold uppercase tracking-wider text-ink">
+          {notice.title}
+        </span>
+        <span className="block truncate text-xs text-ink-2" title={notice.message}>
+          {notice.message}
+        </span>
+      </span>
+      <button
+        type="button"
+        onClick={onDismiss}
+        aria-label="Dismiss completion notice"
+        title="Dismiss"
+        className="shrink-0 rounded p-1 text-muted transition-colors hover:bg-[color:var(--surface-2)] hover:text-ink"
+      >
+        <IconClose size={13} />
+      </button>
+    </div>
+  )
+}
+
 export function Toasts({
   toasts,
   onDismiss
@@ -101,29 +143,37 @@ export function Toasts({
   toasts: Toast[]
   onDismiss: (id: number) => void
 }): React.ReactElement {
+  if (toasts.length === 0) return <></>
+
+  // Docked above the status bar rather than floated over the list: a recovery
+  // notice arrives on every restart with active transfers and used to cover
+  // the error text on the last row.
   return (
-    <div className="pointer-events-none fixed bottom-11 right-3 z-40 flex w-80 flex-col gap-1.5">
-      {toasts.map((toast) => (
-        <button
-          key={toast.id}
-          type="button"
-          onClick={() => onDismiss(toast.id)}
-          className="animate-slide-down pointer-events-auto flex items-start gap-2 rounded-lg border border-line bg-[color:var(--surface-2)] p-2.5 text-left shadow-lg"
-          style={{ borderLeftWidth: 3, borderLeftColor: 'var(--tone-fg)' }}
-          data-status={toast.kind === 'error' ? 'failed' : toast.kind === 'success' ? 'completed' : 'queued'}
-        >
-          <span className="mt-0.5 shrink-0 text-[color:var(--tone-fg)]">
-            {toast.kind === 'error' ? (
-              <IconAlert size={13} />
-            ) : toast.kind === 'success' ? (
-              <IconCheck size={13} />
-            ) : (
-              <IconClock size={13} />
-            )}
-          </span>
-          <span className="selectable min-w-0 flex-1 text-[11.5px] text-ink-2">{toast.message}</span>
-        </button>
-      ))}
+    <div className="shrink-0 border-t border-line bg-[color:var(--surface-2)] px-3 py-1.5" aria-live="polite">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {toasts.map((toast) => (
+          <button
+            key={toast.id}
+            type="button"
+            onClick={() => onDismiss(toast.id)}
+            title="Dismiss notification"
+            className="animate-slide-down flex max-w-full items-center gap-1.5 rounded-md border border-line bg-[color:var(--surface-3)] py-1 pl-2 pr-1.5 text-left transition-colors hover:border-[color:var(--line-strong)]"
+            data-status={toast.kind === 'error' ? 'failed' : toast.kind === 'success' ? 'completed' : undefined}
+          >
+            <span className="shrink-0 text-[color:var(--tone-fg)]">
+              {toast.kind === 'error' ? (
+                <IconAlert size={12} />
+              ) : toast.kind === 'success' ? (
+                <IconCheck size={12} />
+              ) : (
+                <IconClock size={12} />
+              )}
+            </span>
+            <span className="selectable min-w-0 truncate text-[11px] text-ink-2">{toast.message}</span>
+            <IconClose size={11} className="shrink-0 text-muted" />
+          </button>
+        ))}
+      </div>
     </div>
   )
 }

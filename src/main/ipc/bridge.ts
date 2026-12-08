@@ -19,6 +19,11 @@ import type { RecoveryReport } from '../core/recovery.js'
 import type { SettingsStore } from '../core/settingsStore.js'
 import { getLogger } from '../util/logger.js'
 import { TELEMETRY_INTERVAL_MS } from '@shared/constants.js'
+import {
+  describeTerminalCounts,
+  emptyTerminalCounts,
+  type TerminalCounts
+} from '@shared/completionNotice.js'
 import { notify } from './handlers.js'
 
 const log = getLogger('ipc.bridge')
@@ -30,7 +35,7 @@ export class EventBridge {
   private readonly removedBuffer = new Set<DownloadId>()
   private flushTimer: NodeJS.Timeout | null = null
   private readonly unsubscribers: (() => void)[] = []
-  private readonly terminalNotification = { completed: [] as string[], failed: 0, firstFailure: '' }
+  private terminalNotification: TerminalCounts = emptyTerminalCounts()
   private terminalNotificationTimer: NodeJS.Timeout | null = null
 
   constructor(
@@ -102,9 +107,7 @@ export class EventBridge {
     this.flushTimer = null
     if (this.terminalNotificationTimer) clearTimeout(this.terminalNotificationTimer)
     this.terminalNotificationTimer = null
-    this.terminalNotification.completed.length = 0
-    this.terminalNotification.failed = 0
-    this.terminalNotification.firstFailure = ''
+    this.terminalNotification = emptyTerminalCounts()
     this.flush()
   }
 
@@ -155,7 +158,8 @@ export class EventBridge {
   private queueTerminalNotification(kind: 'completed' | 'failed', detail: string): void {
     if (kind === 'completed') {
       if (!this.settings.get().notifyOnDownloadComplete) return
-      this.terminalNotification.completed.push(detail)
+      this.terminalNotification.completed += 1
+      if (!this.terminalNotification.firstCompleted) this.terminalNotification.firstCompleted = detail
     } else {
       this.terminalNotification.failed += 1
       if (!this.terminalNotification.firstFailure) this.terminalNotification.firstFailure = detail
@@ -163,20 +167,10 @@ export class EventBridge {
     if (this.terminalNotificationTimer) return
     this.terminalNotificationTimer = setTimeout(() => {
       this.terminalNotificationTimer = null
-      const completed = this.terminalNotification.completed.splice(0)
-      const failed = this.terminalNotification.failed
-      const firstFailure = this.terminalNotification.firstFailure
-      this.terminalNotification.failed = 0
-      this.terminalNotification.firstFailure = ''
-      if (completed.length === 1 && failed === 0) {
-        this.notifyIfEnabled('Download complete', `${completed[0]} finished downloading`)
-      } else if (completed.length === 0 && failed === 1) {
-        this.notifyIfEnabled('Download failed', firstFailure)
-      } else {
-        const title = failed > 0 ? 'Downloads finished' : 'Downloads complete'
-        const body = `${completed.length} completed, ${failed} failed. Check Moth for details.`
-        this.notifyIfEnabled(title, body)
-      }
+      const counts = this.terminalNotification
+      this.terminalNotification = emptyTerminalCounts()
+      const content = describeTerminalCounts(counts)
+      this.notifyIfEnabled(content.title, content.message)
     }, TERMINAL_NOTIFICATION_WINDOW_MS)
     this.terminalNotificationTimer.unref?.()
   }

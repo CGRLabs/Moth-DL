@@ -25,16 +25,26 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import type {
   AddDownloadRequest,
   AddDownloadResult,
+  CreateQueuePlanRequest,
   Download,
   DownloadId,
   DownloadSnapshot,
   EngineStats,
+  QueuePlan,
   AudioOutputFormat,
   VideoCaptureFormat,
   VideoQuality
 } from '@shared/types.js'
 import type { DiskRescanResult } from '@shared/ipc.js'
-import { addDownloadSchema, downloadIdSchema } from '@shared/schemas.js'
+import type { HuggingFaceAuthStatus, HuggingFaceInspection } from '@shared/huggingFace.js'
+import {
+  addDownloadSchema,
+  createQueuePlanSchema,
+  downloadIdSchema,
+  huggingFaceDownloadSchema,
+  huggingFaceInspectSchema,
+  queuePlanIdSchema
+} from '@shared/schemas.js'
 import { getLogger } from '../util/logger.js'
 import { EngineError } from '../util/errors.js'
 
@@ -89,6 +99,17 @@ export interface AgentApi {
   resume: (id: DownloadId) => Promise<Download>
   retry: (id: DownloadId) => Download
   cancel: (id: DownloadId) => Promise<Download>
+  hfStatus: () => HuggingFaceAuthStatus
+  hfInspect: (url: string) => Promise<HuggingFaceInspection>
+  hfDownload: (request: {
+    url: string
+    paths: string[]
+    plan?: Omit<CreateQueuePlanRequest, 'downloadIds'>
+  }) => Promise<{ downloads: AddDownloadResult[]; plans: QueuePlan[] }>
+  plans: () => QueuePlan[]
+  createPlan: (request: CreateQueuePlanRequest) => QueuePlan[]
+  cancelPlan: (id: string) => QueuePlan[]
+  removePlan: (id: string) => QueuePlan[]
   logs: (lines: number) => Promise<string[]>
   rescan: (id?: DownloadId) => Promise<DiskRescanResult>
 }
@@ -351,6 +372,58 @@ export async function startIngestServer(options: IngestServerOptions): Promise<I
           }
           sendJson(res, 201, { ok: true, data: await api.add(input.data) })
           return
+        }
+        if (req.method === 'GET' && path === '/api/v1/huggingface/status') {
+          sendJson(res, 200, { ok: true, data: api.hfStatus() })
+          return
+        }
+        if (req.method === 'POST' && path === '/api/v1/huggingface/inspect') {
+          const input = huggingFaceInspectSchema.safeParse(JSON.parse(await readBody(req)) as unknown)
+          if (!input.success) {
+            sendJson(res, 400, { ok: false, error: { code: 'INVALID_REQUEST', message: input.error.message } })
+            return
+          }
+          sendJson(res, 200, { ok: true, data: await api.hfInspect(input.data.url) })
+          return
+        }
+        if (req.method === 'POST' && path === '/api/v1/huggingface/download') {
+          const input = huggingFaceDownloadSchema.safeParse(JSON.parse(await readBody(req)) as unknown)
+          if (!input.success) {
+            sendJson(res, 400, { ok: false, error: { code: 'INVALID_REQUEST', message: input.error.message } })
+            return
+          }
+          sendJson(res, 201, { ok: true, data: await api.hfDownload(input.data) })
+          return
+        }
+        if (req.method === 'GET' && path === '/api/v1/plans') {
+          sendJson(res, 200, { ok: true, data: api.plans() })
+          return
+        }
+        if (req.method === 'POST' && path === '/api/v1/plans') {
+          const input = createQueuePlanSchema.safeParse(JSON.parse(await readBody(req)) as unknown)
+          if (!input.success) {
+            sendJson(res, 400, { ok: false, error: { code: 'INVALID_REQUEST', message: input.error.message } })
+            return
+          }
+          sendJson(res, 201, { ok: true, data: api.createPlan(input.data) })
+          return
+        }
+        const planMatch = /^\/api\/v1\/plans\/([^/]+)(?:\/(cancel))?$/.exec(path)
+        if (planMatch) {
+          const parsedId = queuePlanIdSchema.safeParse({ id: decodeURIComponent(planMatch[1] ?? '') })
+          if (!parsedId.success) {
+            sendJson(res, 400, { ok: false, error: { code: 'INVALID_ID', message: 'Invalid plan id' } })
+            return
+          }
+          const id = parsedId.data.id
+          if (req.method === 'POST' && planMatch[2] === 'cancel') {
+            sendJson(res, 200, { ok: true, data: api.cancelPlan(id) })
+            return
+          }
+          if (req.method === 'DELETE' && !planMatch[2]) {
+            sendJson(res, 200, { ok: true, data: api.removePlan(id) })
+            return
+          }
         }
         if (req.method === 'GET' && path === '/api/v1/logs') {
           const parsedLines = Number.parseInt(url.searchParams.get('lines') ?? '100', 10)

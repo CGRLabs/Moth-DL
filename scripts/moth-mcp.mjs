@@ -70,7 +70,85 @@ const tools = [
       required: ['id'],
       additionalProperties: false
     }
-  }
+  },
+  {
+    name: 'moth_list_plans',
+    description: 'List Moth run plans, their mode, window, status, and selected downloads.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false }
+  },
+  {
+    name: 'moth_create_plan',
+    description: 'Create a Moth run plan. Use mode "window" to prioritise a set, or "focus" to also hold back other queued downloads.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', minLength: 1, maxLength: 80 },
+        downloadIds: { type: 'array', items: { type: 'string', minLength: 1 }, minItems: 1, maxItems: 2000 },
+        startsAt: { type: 'integer', description: 'Epoch milliseconds when the plan starts.' },
+        durationMinutes: { type: 'integer', minimum: 1, maximum: 43200 },
+        mode: { type: 'string', enum: ['window', 'focus'], default: 'window' },
+        strategy: { type: 'string', enum: ['queue-order', 'smallest-first'], default: 'queue-order' },
+        endAction: { type: 'string', enum: ['continue', 'pause'], default: 'continue' }
+      },
+      required: ['downloadIds', 'startsAt', 'durationMinutes'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'moth_focus_downloads',
+    description: 'Start a focus session now: selected downloads go first and other queued work waits; active transfers are untouched.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', minLength: 1, maxLength: 80 },
+        downloadIds: { type: 'array', items: { type: 'string', minLength: 1 }, minItems: 1, maxItems: 2000 },
+        durationMinutes: { type: 'integer', minimum: 1, maximum: 43200, default: 60 }
+      },
+      required: ['downloadIds'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'moth_hf_status',
+    description: 'Check whether Moth is connected to a Hugging Face account and which account it is.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false }
+  },
+  {
+    name: 'moth_hf_inspect',
+    description: 'Inspect a Hugging Face model or dataset without downloading file bytes. Returns folders, files, sizes, gate state, and inferred metadata.',
+    inputSchema: {
+      type: 'object',
+      properties: { url: { type: 'string', minLength: 1, maxLength: 4096 } },
+      required: ['url'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'moth_hf_download',
+    description: 'Download selected files from a Hugging Face repository. Optionally attach a focus session.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', minLength: 1, maxLength: 4096 },
+        paths: { type: 'array', items: { type: 'string', minLength: 1 }, minItems: 1, maxItems: 2000 },
+        focus: { type: 'boolean', default: false },
+        durationMinutes: { type: 'integer', minimum: 1, maximum: 43200, default: 480 },
+        name: { type: 'string', minLength: 1, maxLength: 80 }
+      },
+      required: ['url', 'paths'],
+      additionalProperties: false
+    }
+  },
+  ...['cancel', 'remove'].map((action) => ({
+    name: `moth_${action}_plan`,
+    description: `${action[0]?.toUpperCase()}${action.slice(1)} a Moth run plan.`,
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', minLength: 1, maxLength: 64 } },
+      required: ['id'],
+      additionalProperties: false
+    }
+  }))
 ]
 
 function setting(dbPath, key) {
@@ -229,6 +307,117 @@ function validateAdd(args) {
   }
 }
 
+function assertPlanId(args) {
+  assertKeys(args, ['id'])
+  if (typeof args.id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(args.id)) {
+    throw new Error('id must be a short alphanumeric plan id')
+  }
+  return encodeURIComponent(args.id)
+}
+
+function assertDownloadIds(value) {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 2000 ||
+      !value.every((id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id)) ||
+      new Set(value).size !== value.length) {
+    throw new Error('downloadIds must be a non-empty array of unique download ids')
+  }
+  return value
+}
+
+function validateCreatePlan(args) {
+  assertKeys(args, ['name', 'downloadIds', 'startsAt', 'durationMinutes', 'mode', 'strategy', 'endAction'])
+  const downloadIds = assertDownloadIds(args.downloadIds)
+  if (args.name !== undefined && (typeof args.name !== 'string' || args.name.length < 1 || args.name.length > 80)) {
+    throw new Error('name must contain 1 to 80 characters')
+  }
+  if (!Number.isSafeInteger(args.startsAt) || args.startsAt < 0) {
+    throw new Error('startsAt must be epoch milliseconds')
+  }
+  if (!Number.isInteger(args.durationMinutes) || args.durationMinutes < 1 || args.durationMinutes > 43200) {
+    throw new Error('durationMinutes must be an integer from 1 to 43200')
+  }
+  const mode = args.mode ?? 'window'
+  if (mode !== 'window' && mode !== 'focus') throw new Error('mode must be window or focus')
+  const strategy = args.strategy ?? 'queue-order'
+  if (strategy !== 'queue-order' && strategy !== 'smallest-first') {
+    throw new Error('strategy must be queue-order or smallest-first')
+  }
+  const endAction = args.endAction ?? 'continue'
+  if (endAction !== 'continue' && endAction !== 'pause') throw new Error('endAction must be continue or pause')
+  return {
+    name: args.name ?? (mode === 'focus' ? 'Focus session' : 'Run window'),
+    downloadIds,
+    startsAt: args.startsAt,
+    durationMinutes: args.durationMinutes,
+    mode,
+    strategy,
+    endAction
+  }
+}
+
+function validateFocus(args) {
+  assertKeys(args, ['name', 'downloadIds', 'durationMinutes'])
+  const downloadIds = assertDownloadIds(args.downloadIds)
+  if (args.name !== undefined && (typeof args.name !== 'string' || args.name.length < 1 || args.name.length > 80)) {
+    throw new Error('name must contain 1 to 80 characters')
+  }
+  const durationMinutes = args.durationMinutes ?? 60
+  if (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 43200) {
+    throw new Error('durationMinutes must be an integer from 1 to 43200')
+  }
+  return {
+    name: args.name ?? 'Focus session',
+    downloadIds,
+    startsAt: Date.now(),
+    durationMinutes,
+    mode: 'focus',
+    strategy: 'queue-order',
+    endAction: 'continue'
+  }
+}
+
+function assertHfUrl(args) {
+  assertKeys(args, ['url'])
+  if (typeof args.url !== 'string' || args.url.length < 1 || args.url.length > 4096) {
+    throw new Error('url must be a Hugging Face URL of at most 4096 characters')
+  }
+  return args.url
+}
+
+function validateHfDownload(args) {
+  assertKeys(args, ['url', 'paths', 'focus', 'durationMinutes', 'name'])
+  if (typeof args.url !== 'string' || args.url.length < 1 || args.url.length > 4096) {
+    throw new Error('url must be a Hugging Face URL of at most 4096 characters')
+  }
+  if (!Array.isArray(args.paths) || args.paths.length < 1 || args.paths.length > 2000 ||
+      !args.paths.every((path) => typeof path === 'string' && path.length > 0 && path.length <= 1024 &&
+        !path.includes('\\') && !path.includes('\0') && path.split('/').every((part) => part !== '..' && part !== '.')) ||
+      new Set(args.paths).size !== args.paths.length) {
+    throw new Error('paths must be unique repository-relative file paths')
+  }
+  const durationMinutes = args.durationMinutes ?? 480
+  if (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 43200) {
+    throw new Error('durationMinutes must be an integer from 1 to 43200')
+  }
+  const focus = args.focus === true
+  return {
+    url: args.url,
+    paths: args.paths,
+    ...(focus
+      ? {
+          plan: {
+            name: args.name ?? 'Hugging Face focus',
+            startsAt: Date.now(),
+            durationMinutes,
+            mode: 'focus',
+            strategy: 'queue-order',
+            endAction: 'continue'
+          }
+        }
+      : {})
+  }
+}
+
 async function callTool(name, rawArgs, connectionInfo) {
   const args = assertArguments(rawArgs ?? {})
   if (name === 'moth_status') {
@@ -256,6 +445,55 @@ async function callTool(name, rawArgs, connectionInfo) {
     const id = assertId(args)
     return (await callMoth(connectionInfo, `/api/v1/downloads/${id}/${action}`, {
       method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}'
+    })).data
+  }
+  if (name === 'moth_hf_status') {
+    assertKeys(args, [])
+    return (await callMoth(connectionInfo, '/api/v1/huggingface/status')).data
+  }
+  if (name === 'moth_hf_inspect') {
+    const url = assertHfUrl(args)
+    return (await callMoth(connectionInfo, '/api/v1/huggingface/inspect', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ url })
+    })).data
+  }
+  if (name === 'moth_hf_download') {
+    const input = validateHfDownload(args)
+    return (await callMoth(connectionInfo, '/api/v1/huggingface/download', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(input)
+    })).data
+  }
+  if (name === 'moth_list_plans') {
+    assertKeys(args, [])
+    return (await callMoth(connectionInfo, '/api/v1/plans')).data
+  }
+  if (name === 'moth_create_plan') {
+    const input = validateCreatePlan(args)
+    return (await callMoth(connectionInfo, '/api/v1/plans', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(input)
+    })).data
+  }
+  if (name === 'moth_focus_downloads') {
+    const input = validateFocus(args)
+    return (await callMoth(connectionInfo, '/api/v1/plans', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(input)
+    })).data
+  }
+  if (name === 'moth_cancel_plan' || name === 'moth_remove_plan') {
+    const id = assertPlanId(args)
+    const action = name === 'moth_cancel_plan' ? '/cancel' : ''
+    return (await callMoth(connectionInfo, `/api/v1/plans/${id}${action}`, {
+      method: name === 'moth_remove_plan' ? 'DELETE' : 'POST',
       headers: { 'content-type': 'application/json' },
       body: '{}'
     })).data

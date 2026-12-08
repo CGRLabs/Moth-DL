@@ -17,6 +17,7 @@ import { DownloadRow } from './components/DownloadRow.js'
 import { DownloadedFilesView } from './components/DownloadedFilesView.js'
 import { BackgroundContextMenu, useBackgroundContextMenu } from './components/BackgroundContextMenu.js'
 import { QueuePlansView } from './components/QueuePlansView.js'
+import { HuggingFaceView } from './components/HuggingFaceView.js'
 
 import { RemoveDownloadDialog } from './components/RemoveDownloadDialog.js'
 import { SourceLinkDialog } from './components/SourceLinkDialog.js'
@@ -24,7 +25,8 @@ import { SpeedGraph } from './components/SpeedGraph.js'
 import { DownloadVisualization } from './components/DownloadVisualization.js'
 import { AddDownloadDialog } from './components/AddDownloadDialog.js'
 import { BrowserIntegrationPanel, SettingsDialog } from './components/SettingsDialog.js'
-import { StatusBar, Toasts } from './components/StatusBar.js'
+import { PlanStatusBanner } from './components/PlanStatusBanner.js'
+import { CompletionBanner, StatusBar, Toasts } from './components/StatusBar.js'
 import { CATEGORY_LABEL, formatBytes, formatRate, isActive } from './lib/format.js'
 import { selectDownloadedFiles } from '@shared/downloadedFiles.js'
 import { isDarkPreset } from '@shared/theme.js'
@@ -176,6 +178,10 @@ export function App(): React.ReactElement {
   const onResume = useCallback((id: string) => run('Resume', () => window.moth.invoke.resumeDownload({ id })), [run])
   const onCancel = useCallback((id: string) => run('Cancel', () => window.moth.invoke.cancelDownload({ id })), [run])
   const onRetry = useCallback((id: string) => run('Retry', () => window.moth.invoke.retryDownload({ id })), [run])
+  const onCancelPlan = useCallback(
+    (id: string) => run('Cancel plan', () => window.moth.invoke.cancelQueuePlan({ id })),
+    [run]
+  )
   const onStartReview = useCallback(
     (id: string) => run('Start download', () => window.moth.invoke.startReviewDownload({ id })),
     [run]
@@ -534,6 +540,7 @@ export function App(): React.ReactElement {
         onRescan={onRescan}
         onOpenSettings={() => setShowSettings(true)}
         disk={disk}
+        huggingFaceEnabled={settings?.huggingFaceIntegration !== false}
       />
 
       <div className="workspace-backdrop flex min-w-0 flex-1 flex-col">
@@ -542,9 +549,9 @@ export function App(): React.ReactElement {
           onVisualize={() => setShowVisualization(true)}
           search={search}
           onSearch={setSearch}
-          matchCount={libraryView === 'plans' ? 0 : libraryView === 'files' ? searchedFiles.length : searched.length}
+          matchCount={libraryView === 'plans' || libraryView === 'huggingface' ? 0 : libraryView === 'files' ? searchedFiles.length : searched.length}
           totalCount={
-            libraryView === 'plans'
+            libraryView === 'plans' || libraryView === 'huggingface'
               ? 0
               : libraryView === 'files'
               ? fileCategoryFilter === 'all'
@@ -552,10 +559,10 @@ export function App(): React.ReactElement {
                 : categoryCounts[fileCategoryFilter]
               : downloads.length
           }
-          showSearch={libraryView !== 'browser' && libraryView !== 'plans'}
+          showSearch={libraryView !== 'browser' && libraryView !== 'plans' && libraryView !== 'huggingface'}
         />
 
-        <div className="shrink-0 border-b border-line bg-[color:var(--surface-2)] px-4 py-2">
+        <div className={`shrink-0 border-b border-line bg-[color:var(--surface-2)] px-4 ${hasActiveTransfer || peakSpeed > 0 ? 'py-2' : 'py-1.5'}`}>
           <div className="mb-1 flex items-baseline justify-between">
             <h2 className="text-[11px] font-semibold uppercase tracking-wider text-muted">
               Network activity
@@ -565,12 +572,23 @@ export function App(): React.ReactElement {
               · peak {formatRate(peakSpeed)} · last 60s
             </span>
           </div>
-          <SpeedGraph
-            samples={samples}
-            limit={stats?.globalSpeedLimit ?? null}
-            height={hasActiveTransfer ? 68 : 28}
-          />
+          {/* An all-zero sample window is not a graph; show a short idle line
+              instead of a canvas asking for data nobody can provide yet. */}
+          {hasActiveTransfer || peakSpeed > 0 ? (
+            <SpeedGraph
+              samples={samples}
+              limit={stats?.globalSpeedLimit ?? null}
+              height={68}
+            />
+          ) : (
+            <p className="pb-0.5 text-[11px] text-muted">
+              No transfer activity yet — the graph appears when a download starts.
+            </p>
+          )}
         </div>
+        {libraryView !== 'plans' && libraryView !== 'huggingface' ? (
+          <PlanStatusBanner plans={store.plans} onCancel={onCancelPlan} />
+        ) : null}
         <main
           className="min-h-0 flex-1 overflow-y-auto bg-transparent"
           onContextMenu={libraryView === 'queue' || libraryView === 'files' ? backgroundMenu.onContextMenu : undefined}
@@ -614,7 +632,13 @@ export function App(): React.ReactElement {
               })}
             </nav>
           ) : null}
-          {libraryView === 'browser' ? null : libraryView === 'plans' ? (
+          {libraryView === 'browser' ? null : libraryView === 'huggingface' ? (
+            settings?.huggingFaceIntegration !== false ? (
+              <HuggingFaceView notify={store.notify} />
+            ) : (
+              <EmptyState title="Hugging Face is off" body="Enable it in Settings → Behaviour." />
+            )
+          ) : libraryView === 'plans' ? (
             <QueuePlansView downloads={downloads} notify={store.notify} />
           ) : loading ? (
             <EmptyState
@@ -749,6 +773,13 @@ export function App(): React.ReactElement {
               ]}
         />
 
+        {store.completionNotice ? (
+          <CompletionBanner
+            notice={store.completionNotice}
+            onDismiss={store.dismissCompletionNotice}
+          />
+        ) : null}
+        <Toasts toasts={toasts} onDismiss={store.dismissToast} />
         <StatusBar
           stats={stats}
           version={version}
@@ -757,8 +788,6 @@ export function App(): React.ReactElement {
           onOpenLogs={() => void window.moth.invoke.openLogsFolder()}
         />
       </div>
-
-      <Toasts toasts={toasts} onDismiss={store.dismissToast} />
 
       {showVisualization ? (
         <DownloadVisualization

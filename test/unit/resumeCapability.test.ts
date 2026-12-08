@@ -15,6 +15,11 @@ describe('HTTP resume capability', () => {
       acceptRanges: true,
       lastModified: 'Wed, 01 Nov 2023 00:00:00 GMT'
     }).support).toBe('safe')
+    expect(getHttpResumeCapability({
+      fileSize: knownSize,
+      acceptRanges: true,
+      etag: '"strong-tag"'
+    }).shortLabel).toBe('Safe resume')
   })
 
   it('says interrupted transfers restart when range or validator support is absent', () => {
@@ -25,12 +30,14 @@ describe('HTTP resume capability', () => {
     })
     expect(noRanges.support).toBe('restart')
     expect(noRanges.label).toBe('Cannot safely resume — will restart')
+    expect(noRanges.shortLabel).toBe('No safe resume')
 
     const noValidator = getHttpResumeCapability({
       fileSize: knownSize,
       acceptRanges: true
     })
     expect(noValidator.support).toBe('restart')
+    expect(noValidator.shortLabel).toBe('No safe resume')
     expect(noValidator.explanation).toContain('discard partial progress')
   })
 
@@ -48,6 +55,10 @@ describe('HTTP resume capability', () => {
       fileSize: null,
       acceptRanges: false
     }).support).toBe('unknown')
+    expect(getHttpResumeCapability({
+      fileSize: null,
+      acceptRanges: false
+    }).shortLabel).toBe('Resume unconfirmed')
     expect(getHttpResumeCapability({
       fileSize: 0,
       acceptRanges: true,

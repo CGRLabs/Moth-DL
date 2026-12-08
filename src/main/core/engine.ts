@@ -253,6 +253,7 @@ export class DownloadEngine {
   private readonly listeners = new Map<EngineEventName, Set<(payload: never) => void>>()
   private readonly rateLimiter: CompositeRateLimiter
   private media: MediaService | null = null
+  private requestAuthProvider: ((url: string) => Record<string, string> | null) | null = null
   private readonly pendingMediaHints = new Map<DownloadId, MediaHint>()
   private readonly pendingPageArtwork = new Map<DownloadId, Promise<void>>()
   private readonly mediaPreparations = new Set<DownloadId>()
@@ -269,6 +270,11 @@ export class DownloadEngine {
    */
   setMediaService(service: MediaService): void {
     this.media = service
+  }
+
+  /** Supplies per-request credentials without persisting them on downloads. */
+  setRequestAuthProvider(provider: ((url: string) => Record<string, string> | null) | null): void {
+    this.requestAuthProvider = provider
   }
   private telemetryTimer: NodeJS.Timeout | null = null
   private schedulerTimer: NodeJS.Timeout | null = null
@@ -2176,14 +2182,17 @@ export class DownloadEngine {
         })
       }
     }
+    const selected = new Set(request.downloadIds)
     for (const plan of existingPlans) {
       if (plan.status !== 'scheduled' && plan.status !== 'running') continue
       const otherStart = plan.startsAt
       const otherEnd = otherStart + plan.durationMinutes * 60_000
-      if (start < otherEnd && otherStart < end) {
+      if (!(start < otherEnd && otherStart < end)) continue
+      const sharesDownloads = plan.downloadIds.some((id) => selected.has(id))
+      if (plan.mode === 'focus' || request.mode === 'focus' || sharesDownloads) {
         throw new EngineError({
           code: 'PRECONDITION_FAILED',
-          message: `This plan overlaps "${plan.name}". Choose a non-overlapping time window.`,
+          message: `This plan conflicts with "${plan.name}". Overlapping window plans must use different downloads; only one focus plan can own the queue at a time.`,
           retryable: false
         })
       }
@@ -2327,7 +2336,15 @@ export class DownloadEngine {
             .filter((plan) => plan.status === 'scheduled')
             .flatMap((plan) => plan.downloadIds)
         )
-        const next = this.queue.find((id) => !this.tasks.has(id) && !reservedIds.has(id))
+        // Focus mode holds other queued work back. Running transfers are left
+        // alone; only new starts are restricted to the focused set.
+        const focusPlan = plans.find((plan) => plan.status === 'running' && plan.mode === 'focus')
+        const focusIds = new Set(focusPlan?.downloadIds ?? [])
+        const next = this.queue.find((id) =>
+          !this.tasks.has(id) &&
+          !reservedIds.has(id) &&
+          (!focusPlan || focusIds.has(id))
+        )
         if (!next) break
         const download = this.repos.downloads.get(next)
         if (!download) {
@@ -2351,6 +2368,7 @@ export class DownloadEngine {
       settings: this.settings,
       beforeFinalize: (id: DownloadId, partialPath: string) => this.beforeDownloadFinalized(id, partialPath),
       onCompleted: (id: DownloadId, finalPath: string) => this.onDownloadCompleted(id, finalPath),
+      authHeaders: (url: string) => this.requestAuthProvider?.(url) ?? null,
       emit: (event: TaskEvent) => this.onTaskEvent(event)
     }
     const pending = this.repos.mediaResolutions.get(download.id)
@@ -2871,7 +2889,7 @@ export class DownloadEngine {
             shouldPump = true
           }
         }
-        log.info('Queue plan started', { id: plan.id, strategy: plan.strategy })
+        log.info('Queue plan started', { id: plan.id, mode: plan.mode, strategy: plan.strategy })
         this.emitQueuePlansChanged()
         this.sortQueue()
       }

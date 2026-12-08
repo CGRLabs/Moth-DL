@@ -30,6 +30,7 @@ import { MediaPanel } from './MediaPanel.js'
 import { RefreshLinkDialog } from './RefreshLinkDialog.js'
 import { DownloadContextMenu, useDownloadContextMenu } from './DownloadContextMenu.js'
 import {
+  IconAlert,
   IconClose,
   IconChart,
   IconExternal,
@@ -301,19 +302,20 @@ function DownloadRowComponent(props: Props): React.ReactElement {
                 lookup needs attention
               </span>
             ) : null}
-            {!youtubeTransfer && !torrentTransfer && !finished ? (
+            {/* Only unsafe/unconfirmed states need a row-level warning; the
+                full capability stays in the tooltip and details dialog. */}
+            {!youtubeTransfer && !torrentTransfer && !finished && resumeCapability.support !== 'safe' ? (
               <span
                 className={[
-                  'shrink-0',
-                  resumeCapability.support === 'safe'
-                    ? 'text-[color:var(--color-ok)]'
-                    : resumeCapability.support === 'restart'
-                      ? 'text-[color:var(--color-warn)]'
-                      : 'text-muted'
+                  'inline-flex shrink-0 items-center gap-1',
+                  resumeCapability.support === 'restart'
+                    ? 'text-[color:var(--color-warn)]'
+                    : 'text-muted'
                 ].join(' ')}
-                title={resumeCapability.explanation}
+                title={`${resumeCapability.label}. ${resumeCapability.explanation}`}
               >
-                {resumeCapability.label}
+                <IconAlert size={11} />
+                {resumeCapability.shortLabel}
               </span>
             ) : null}
           </div>
@@ -359,8 +361,9 @@ function DownloadRowComponent(props: Props): React.ReactElement {
             <button
               type="button"
               onClick={() => setDetailsOpen(true)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-md px-2 text-[11px] font-medium text-muted transition-colors hover:bg-[color:var(--surface-3)] hover:text-ink"
+              className="inline-flex h-9 items-center gap-1.5 rounded-md px-2 text-[11px] font-medium text-ink-2 transition-colors hover:bg-[color:var(--surface-3)] hover:text-ink"
               aria-label={`Open download details for ${d.filename}`}
+              title="Open download details"
             >
               <IconChart size={14} />
               <span>Details</span>
@@ -406,7 +409,7 @@ function DownloadRowComponent(props: Props): React.ReactElement {
           <button
             type="button"
             onClick={toggle}
-            className="grid size-9 place-items-center rounded-md text-muted transition-colors hover:bg-[color:var(--surface-3)] hover:text-ink"
+            className="grid size-9 place-items-center rounded-md text-ink-2 transition-colors hover:bg-[color:var(--surface-3)] hover:text-ink"
             aria-label={expanded ? 'Hide extra download information' : 'Show extra download information'}
             title={expanded ? 'Hide extra information' : 'Show extra information'}
             aria-expanded={expanded}
@@ -539,7 +542,7 @@ function DownloadRowComponent(props: Props): React.ReactElement {
 
           <div className="hairline my-3" />
 
-          {d.metadata ? (
+          {d.metadata && d.metadata.format !== 'unknown' ? (
             <MediaPanel
               metadata={d.metadata}
               onSave={(patch) => props.onSaveMetadata(d.id, patch)}
@@ -884,7 +887,7 @@ function RowButton({
       onClick={onClick}
       title={label}
       aria-label={label}
-      className={`grid size-9 place-items-center rounded-md text-muted transition-colors ${tone}`}
+      className={`grid size-9 place-items-center rounded-md text-ink-2 transition-colors ${tone}`}
     >
       {children}
     </button>

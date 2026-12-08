@@ -41,6 +41,12 @@ export function isProtocolRegistered(): boolean {
  */
 export function registerProtocol(): boolean {
   if (process.platform !== 'win32') return false
+  // A second, separate-profile instance must not steal the OS handler from
+  // the packaged app the user is already running.
+  if (process.env['MOTH_SKIP_PROTOCOL_REGISTRATION'] === '1') {
+    log.info('Skipping protocol registration (dev override)')
+    return false
+  }
   try {
     const entry = process.argv[1]
     if (process.defaultApp && typeof entry === 'string' && entry.length > 0) {

@@ -7,6 +7,10 @@ export const PARTIAL_SUFFIX = '.mothpart'
 export const PARTIAL_DIR_NAME = '.moth'
 
 export const DB_FILE_NAME = 'moth.db'
+
+/** Windows AppUserModelID: toasts must belong to Moth, not generic Electron. */
+export const APP_USER_MODEL_ID = 'dev.moth.downloader'
+
 export const LOG_DIR_NAME = 'logs'
 export const LOG_FILE_NAME = 'moth.log'
 export const LOG_MAX_BYTES = 5 * 1024 * 1024
@@ -101,6 +105,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   confirmOnRemove: true,
   maxSpeedHistoryPoints: 120,
   browserIntegration: true,
+  huggingFaceIntegration: true,
   ingestPort: 24678,
   // Replaced with real CSPRNG output on first run; see ensureIngestToken.
   ingestToken: '',

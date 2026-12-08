@@ -24,6 +24,7 @@ import type {
   VideoQuality
 } from '@shared/types.js'
 import { isYouTubePlaylistUrl } from '@shared/mediaUrl.js'
+import { basicAuthHeader, mergeAuthHeaders } from '@shared/auth.js'
 import {
   isImportedTorrentFileUri,
   isTorrentSource,
@@ -117,6 +118,8 @@ export function AddDownloadDialog({
     initialRequest?.scheduledStartAt ? localDateTimeValue(new Date(initialRequest.scheduledStartAt)) : ''
   )
   const [connections, setConnections] = useState(String(initialRequest?.connections ?? '4'))
+  const [authUsername, setAuthUsername] = useState('')
+  const [authPassword, setAuthPassword] = useState('')
   const requestId = useRef(0)
 
   const urls = splitUrls(text)
@@ -352,6 +355,16 @@ export function AddDownloadDialog({
     const parsedConnections = Number.parseInt(connections, 10)
     if (!torrentLink && Number.isFinite(parsedConnections) && parsedConnections > 0) {
       request.connections = parsedConnections
+    }
+    // Authentication: build a Basic Authorization header when credentials are
+    // supplied. Reuses the existing headers pipeline, so no new storage or
+    // schema is required. Credentials are kept only in the request headers.
+    if (!torrentLink) {
+      const auth = basicAuthHeader(authUsername, authPassword)
+      const merged = mergeAuthHeaders(initialRequest?.headers, auth)
+      if (merged) request.headers = merged
+    } else if (initialRequest?.headers) {
+      request.headers = { ...initialRequest.headers }
     }
     return request
   }
@@ -896,6 +909,38 @@ export function AddDownloadDialog({
                 className={`${inputClass} font-mono text-xs`}
               />
             </Field>
+          ) : null}
+
+          {!isTorrent ? (
+            <div className="rounded-lg border border-line bg-[color:var(--surface-2)] px-3 py-2.5">
+              <p className="mb-2 text-[11px] font-medium text-ink-2">Authentication (optional)</p>
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Username">
+                  <input
+                    value={authUsername}
+                    onChange={(event) => setAuthUsername(event.target.value)}
+                    autoComplete="username"
+                    spellCheck={false}
+                    placeholder="user"
+                    className={inputClass}
+                  />
+                </Field>
+                <Field label="Password">
+                  <input
+                    type="password"
+                    value={authPassword}
+                    onChange={(event) => setAuthPassword(event.target.value)}
+                    autoComplete="current-password"
+                    spellCheck={false}
+                    placeholder="••••••••"
+                    className={inputClass}
+                  />
+                </Field>
+              </div>
+              <p className="mt-1.5 text-[10.5px] text-muted">
+                Sent as a Basic Authorization header. Leave blank for anonymous downloads.
+              </p>
+            </div>
           ) : null}
         </div>
       </details>

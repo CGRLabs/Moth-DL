@@ -320,12 +320,28 @@ export const createQueuePlanSchema = z.object({
   ),
   startsAt: epochSchema,
   durationMinutes: z.number().int().min(1).max(43_200),
+  mode: z.enum(['window', 'focus']).default('window'),
   strategy: z.enum(['queue-order', 'smallest-first']),
   endAction: z.enum(['pause', 'continue'])
 })
 
 export const queuePlanIdSchema = z.object({
   id: z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/)
+})
+
+export const huggingFaceInspectSchema = z.object({ url: httpUrlSchema })
+
+export const huggingFaceConnectSchema = z.object({
+  token: z.string().min(8).max(512).regex(/^\S+$/, 'Token cannot contain whitespace')
+})
+
+export const huggingFaceDownloadSchema = z.object({
+  url: httpUrlSchema,
+  paths: z.array(z.string().min(1).max(1024)).min(1).max(2000).refine(
+    (paths) => new Set(paths).size === paths.length,
+    'A file can appear only once in a download batch'
+  ),
+  plan: createQueuePlanSchema.omit({ downloadIds: true }).optional()
 })
 
 export const reorderSchema = z.object({
@@ -372,6 +388,7 @@ export const settingsPatchSchema = z
     confirmOnRemove: z.boolean(),
     maxSpeedHistoryPoints: z.number().int().min(10).max(5000),
     browserIntegration: z.boolean(),
+    huggingFaceIntegration: z.boolean(),
     ingestPort: z.number().int().min(1024).max(65535),
     // A 64-character hex token; the schema must never widen this.
     ingestToken: z.string().regex(/^[a-f0-9]{64}$/i, 'Ingest token must be 64 hex characters'),

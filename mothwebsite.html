@@ -863,19 +863,20 @@ footer{border-top:1px solid var(--line); padding:42px 0 34px; margin-top:24px}
     <p class="lede rv" style="--d:.1s">Priorities, plans, focus and limits — bandwidth shaped rather than bursty, and the queue wakes up when you tell it to.</p>
 
     <div class="bento">
-      <div class="bcard wide rv"><div class="bi"><svg class="ic"><use href="#i-clock"/></svg></div><h3>Download plans</h3><p>One-off run plans for timed groups — a start time and a duration from 15 minutes to 30 days. Scheduled, running, completed, canceled; canceling hands its downloads back to the normal queue. Presets include Overnight downloads.</p>
+      <div class="bcard wide rv"><div class="bi"><svg class="ic"><use href="#i-clock"/></svg></div><h3>Download plans</h3><p>One-off run plans for timed groups — a start time and a duration from 15 minutes to 30 days. Scheduled, running, completed, canceled; canceling hands its downloads back to the normal queue. Presets include Tonight, Weekend, and Custom.</p>
         <div class="bviz">
           <div class="ruler"><div class="plan-block">OVERNIGHT · 4 TRANSFERS</div></div>
           <div class="ruler-l"><span>00:00</span><span>03:00</span><span>06:00</span><span>09:00</span><span>12:00</span><span>15:00</span><span>18:00</span><span>21:00</span><span>24:00</span></div>
         </div>
       </div>
-      <div class="bcard rv" style="--d:.07s"><div class="bi"><svg class="ic"><use href="#i-gauge"/></svg></div><h3>Focus mode</h3><p>Promote specific transfers to the front and temporarily cap everything else — without pausing a single transfer.</p>
+      <div class="bcard rv" style="--d:.07s"><div class="bi"><svg class="ic"><use href="#i-gauge"/></svg></div><h3>Focus mode</h3><p>Promote specific downloads to the front and hold other queued work back — without pausing transfers already running.</p>
         <div class="bviz">
-          <div class="frow promoted"><svg class="ic" style="font-size:13px"><use href="#i-zap"/></svg>ubuntu-24.04.2.iso<span class="pill g">FULL SPEED</span></div>
-          <div class="frow" style="opacity:.55">archive-set-04.tar<span class="pill a">CAPPED</span></div>
-          <div class="frow" style="opacity:.55">backup-home.zst<span class="pill a">CAPPED</span></div>
+          <div class="frow promoted"><svg class="ic" style="font-size:13px"><use href="#i-zap"/></svg>ubuntu-24.04.2.iso<span class="pill g">FIRST</span></div>
+          <div class="frow" style="opacity:.55">archive-set-04.tar<span class="pill a">HELD</span></div>
+          <div class="frow" style="opacity:.55">backup-home.zst<span class="pill a">HELD</span></div>
         </div>
       </div>
+      <div class="bcard rv"><div class="bi"><svg class="ic"><use href="#i-folder"/></svg></div><h3>Hugging Face browser</h3><p>Inspect models and datasets before downloading — browse folders, filter by size and type, and stage only the files you want. Connect an encrypted account token for private or gated access.</p></div>
       <div class="bcard rv"><div class="bi"><svg class="ic"><use href="#i-sliders"/></svg></div><h3>Smooth shaping</h3><p>Per-download and global limits shaped by a GCRA limiter — the exact long-run rate, no bursts, enforceable at very low speeds.</p></div>
       <div class="bcard rv" style="--d:.07s"><div class="bi"><svg class="ic"><use href="#i-link"/></svg></div><h3>Review queue</h3><p>Links are looked up in the background before they start — size, validator, Range support — so Waiting means known.</p></div>
       <div class="bcard rv" style="--d:.14s"><div class="bi"><svg class="ic"><use href="#i-grip"/></svg></div><h3>Priorities & reordering</h3><p>Drag the queue. Priorities stick.</p>

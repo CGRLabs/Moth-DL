@@ -40,11 +40,14 @@ import {
   setUploadSpeedLimitSchema,
   setStatusSchema,
   queuePlanIdSchema,
+  huggingFaceConnectSchema,
+  huggingFaceDownloadSchema,
+  huggingFaceInspectSchema,
   settingsPatchSchema,
   windowActionSchema
 } from '@shared/schemas.js'
 import { previewUrl } from '../core/preview.js'
-import type { AddDownloadRequest } from '@shared/types.js'
+import type { AddDownloadRequest, AddDownloadResult } from '@shared/types.js'
 import type { DeepLinkRegistration } from '@shared/ipc.js'
 import type { DownloadEngine } from '../core/engine.js'
 import { emptyRequestSchema } from '../protocol/deepLink.js'
@@ -54,6 +57,14 @@ import type { Repositories } from '../db/repositories.js'
 import type { Database } from '../db/driver.js'
 import { getLogger } from '../util/logger.js'
 import { verifyFile } from '../util/checksum.js'
+import { EngineError } from '../util/errors.js'
+import {
+  huggingFaceDownloadRequests,
+  inspectHuggingFace,
+  preflightHuggingFaceFile
+} from '../huggingFace/service.js'
+import { huggingFaceFileUrl, parseHuggingFaceUrl } from '@shared/huggingFace.js'
+import type { HuggingFaceAuthStore } from '../huggingFace/authStore.js'
 import { pathExists } from '../util/paths.js'
 import { getExtensionStatus, installExtension } from '../ingest/extensionInstall.js'
 import { prepareExtensionSetup } from '../ingest/extensionSetup.js'
@@ -153,6 +164,7 @@ export interface IpcContext {
   settings: SettingsStore
   repos: Repositories
   db: Database
+  hfAuth: HuggingFaceAuthStore
   getWindow: () => BrowserWindow | null
   getPaths: () => { userData: string; downloads: string; logs: string }
   /** Null when the ingest subsystem failed to start. */
@@ -397,6 +409,80 @@ export function registerIpcHandlers(context: IpcContext): void {
   handle(IpcChannel.RemoveQueuePlan, (raw: unknown) => {
     const { id } = parseOrThrow(queuePlanIdSchema, raw, 'queue plan id')
     return engine.removeQueuePlan(id)
+  })
+
+  handle(IpcChannel.HuggingFaceInspect, async (raw: unknown) => {
+    const { url } = parseOrThrow(huggingFaceInspectSchema, raw, 'Hugging Face inspect request')
+    if (!context.settings.get().huggingFaceIntegration) {
+      throw new EngineError({
+        code: 'PRECONDITION_FAILED',
+        message: 'Hugging Face integration is disabled in settings',
+        retryable: false
+      })
+    }
+    return inspectHuggingFace(url, context.hfAuth.getToken())
+  })
+
+  handle(IpcChannel.HuggingFaceDownload, async (raw: unknown) => {
+    const request = parseOrThrow(huggingFaceDownloadSchema, raw, 'Hugging Face download request')
+    if (!context.settings.get().huggingFaceIntegration) {
+      throw new EngineError({
+        code: 'PRECONDITION_FAILED',
+        message: 'Hugging Face integration is disabled in settings',
+        retryable: false
+      })
+    }
+    const token = context.hfAuth.getToken()
+    const inspection = await inspectHuggingFace(request.url, token)
+    const requests = huggingFaceDownloadRequests(inspection, request.paths)
+    if (requests[0]) await preflightHuggingFaceFile(requests[0].url, token)
+    const downloads: AddDownloadResult[] = []
+    for (const addRequest of requests) {
+      downloads.push(await engine.add(addRequest))
+    }
+    const plans = request.plan
+      ? engine.createQueuePlan({ ...request.plan, downloadIds: downloads.map((item) => item.id) })
+      : []
+    return { downloads, plans }
+  })
+
+  handle(IpcChannel.HuggingFaceStatus, () => context.hfAuth.status())
+
+  handle(IpcChannel.HuggingFaceConnect, async (raw: unknown) => {
+    const { token } = parseOrThrow(huggingFaceConnectSchema, raw, 'Hugging Face token')
+    return context.hfAuth.connect(token)
+  })
+
+  handle(IpcChannel.HuggingFaceDisconnect, () => context.hfAuth.disconnect())
+
+  handle(IpcChannel.HuggingFaceCheckAccess, async (raw: unknown) => {
+    const { url } = parseOrThrow(huggingFaceInspectSchema, raw, 'Hugging Face access check')
+    if (!context.settings.get().huggingFaceIntegration) {
+      return { allowed: false, message: 'Hugging Face integration is disabled in settings' }
+    }
+    try {
+      const token = context.hfAuth.getToken()
+      const inspection = await inspectHuggingFace(url, token)
+      const first = inspection.files[0]
+      if (!first) return { allowed: false, message: 'This folder has no files to check.' }
+      await preflightHuggingFaceFile(huggingFaceFileUrl(inspection.ref, first.path), token)
+      return { allowed: true, message: `Access confirmed${context.hfAuth.status().username ? ` as ${context.hfAuth.status().username}` : ''}.` }
+    } catch (error) {
+      return { allowed: false, message: error instanceof Error ? error.message : String(error) }
+    }
+  })
+
+  handle(IpcChannel.HuggingFaceOpenTokenPage, async () => {
+    await shell.openExternal('https://huggingface.co/settings/tokens')
+  })
+
+  handle(IpcChannel.HuggingFaceOpenRepo, async (raw: unknown) => {
+    const { url } = parseOrThrow(huggingFaceInspectSchema, raw, 'Hugging Face repository URL')
+    const ref = parseHuggingFaceUrl(url)
+    if (!ref) {
+      throw new EngineError({ code: 'PRECONDITION_FAILED', message: 'Not a Hugging Face repository URL', retryable: false })
+    }
+    await shell.openExternal(ref.sourceUrl)
   })
 
   handle(IpcChannel.VerifyDownload, async (raw: unknown) => {

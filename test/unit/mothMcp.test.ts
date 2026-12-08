@@ -94,6 +94,14 @@ describe('Moth MCP server', () => {
         response.writeHead(200, { 'content-type': 'application/json' })
         if (request.url === '/api/v1/downloads' && request.method === 'POST') {
           response.end(JSON.stringify({ ok: true, data: { id: 'test-download', filename: 'test.iso' } }))
+        } else if (request.url === '/api/v1/plans' && request.method === 'POST') {
+          response.end(JSON.stringify({ ok: true, data: [{ id: 'plan-1', mode: 'focus' }] }))
+        } else if (request.url === '/api/v1/huggingface/status' && request.method === 'GET') {
+          response.end(JSON.stringify({ ok: true, data: { connected: false } }))
+        } else if (request.url === '/api/v1/huggingface/inspect' && request.method === 'POST') {
+          response.end(JSON.stringify({ ok: true, data: { gated: true, files: [{ path: 'README.md' }] } }))
+        } else if (request.url === '/api/v1/huggingface/download' && request.method === 'POST') {
+          response.end(JSON.stringify({ ok: true, data: { downloads: [{ id: 'hf-1' }], plans: [] } }))
         } else if (request.url?.endsWith('/pause')) {
           response.end(JSON.stringify({ ok: true, data: { id: 'test-download', status: 'paused' } }))
         } else {
@@ -121,6 +129,11 @@ describe('Moth MCP server', () => {
     const listed = await mcp.request({ method: 'tools/list', params: {} }, 2)
     expect(listed.result?.tools?.map((tool) => tool.name)).toContain('moth_add_download')
     expect(listed.result?.tools?.map((tool) => tool.name)).toContain('moth_wait_for_download')
+    expect(listed.result?.tools?.map((tool) => tool.name)).toContain('moth_focus_downloads')
+    expect(listed.result?.tools?.map((tool) => tool.name)).toContain('moth_cancel_plan')
+    expect(listed.result?.tools?.map((tool) => tool.name)).toContain('moth_hf_status')
+    expect(listed.result?.tools?.map((tool) => tool.name)).toContain('moth_hf_inspect')
+    expect(listed.result?.tools?.map((tool) => tool.name)).toContain('moth_hf_download')
 
     const magnet = 'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567'
     const added = await mcp.request({
@@ -142,12 +155,58 @@ describe('Moth MCP server', () => {
     expect(paused.result?.content?.[0]?.text).toContain('paused')
     expect(requests.at(-1)?.path).toBe('/api/v1/downloads/test-download/pause')
 
+    const focus = await mcp.request({
+      method: 'tools/call',
+      params: {
+        name: 'moth_focus_downloads',
+        arguments: { downloadIds: ['test-download'], durationMinutes: 30 }
+      }
+    }, 5)
+    expect(focus.result?.content?.[0]?.text).toContain('plan-1')
+    expect(requests.at(-1)).toMatchObject({
+      method: 'POST',
+      path: '/api/v1/plans',
+      token: TOKEN
+    })
+    expect(JSON.parse(requests.at(-1)?.body ?? '{}')).toMatchObject({
+      mode: 'focus',
+      durationMinutes: 30,
+      downloadIds: ['test-download']
+    })
+
+    const inspected = await mcp.request({
+      method: 'tools/call',
+      params: {
+        name: 'moth_hf_inspect',
+        arguments: { url: 'https://huggingface.co/datasets/Vyber07/cyber-security' }
+      }
+    }, 6)
+    expect(inspected.result?.content?.[0]?.text).toContain('README.md')
+    expect(requests.at(-1)?.path).toBe('/api/v1/huggingface/inspect')
+
+    const hfDownload = await mcp.request({
+      method: 'tools/call',
+      params: {
+        name: 'moth_hf_download',
+        arguments: {
+          url: 'https://huggingface.co/datasets/Vyber07/cyber-security',
+          paths: ['README.md'],
+          focus: true
+        }
+      }
+    }, 7)
+    expect(hfDownload.result?.content?.[0]?.text).toContain('hf-1')
+    expect(JSON.parse(requests.at(-1)?.body ?? '{}')).toMatchObject({
+      paths: ['README.md'],
+      plan: { mode: 'focus' }
+    })
+
     const rejected = await mcp.request({
       method: 'tools/call',
       params: { name: 'moth_add_download', arguments: { url: 'file:///private.txt' } }
-    }, 5)
+    }, 8)
     expect(rejected.result?.isError).toBe(true)
     expect(rejected.result?.content?.[0]?.text).toContain('only accepts HTTP(S)')
-    expect(requests).toHaveLength(2)
+    expect(requests).toHaveLength(5)
   })
 })

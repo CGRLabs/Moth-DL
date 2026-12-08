@@ -41,6 +41,7 @@
     "zod": "4.6.5"
   },
   "devDependencies": {
+    "@cgrlabs/visual-review-client": "file:../visual-review-starter/visual-review-starter/packages/client",
     "@tailwindcss/vite": "4.3.3",
     "@types/node": "24.10.1",
     "@types/react": "19.3.0",
@@ -124,7 +125,9 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "artifactName": "${productName}-${version}-Setup.${ext}"
@@ -144,7 +147,9 @@
     },
     "linux": {
       "icon": "resources/icon.png",
-      "target": ["AppImage"],
+      "target": [
+        "AppImage"
+      ],
       "category": "Network"
     }
   }

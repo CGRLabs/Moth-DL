@@ -1,4 +1,8 @@
+import type { DecodedPng } from './pngDecoder.mjs';
+
 export const SIZES: number[];
+
+export function cropToSquareContent(image: DecodedPng): DecodedPng;
 
 export function encodePng(width: number, height: number, rgba: Buffer): Buffer;
 

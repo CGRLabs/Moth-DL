@@ -66,9 +66,17 @@ Progress is never worth a file you cannot trust.
 - **Refreshed links keep progress** — a dead URL can be replaced, and partial data is
   kept only when file size and a strong `ETag` still match the original.
 - **Queue you can shape** — priorities, drag reordering, a review queue that looks
-  links up in the background, scheduled starts, and one-off run plans for timed groups.
-- **Focus mode** — promote specific downloads to the front and temporarily cap
-  everything else without pausing a single transfer.
+  links up in the background, scheduled starts, and one-off run plans. A *window*
+  prioritises a set; a *focus session* also holds other queued work back.
+- **Hugging Face browser** — inspect models and datasets before downloading:
+  browse folders, filter by type and size, mark a subset, and stage only those
+  files. Connect a Hugging Face account with an encrypted token for private or
+  gated access. Moth never accepts repository terms for you.
+- **Focus mode** — promote specific downloads to the front and hold other queued
+  work back, without pausing a transfer that is already running. It is a queue
+  policy, not a bandwidth cap.
+- **Agent control** — the authenticated loopback API and `scripts/moth.mjs` expose
+  downloads and run plans, so an AI assistant can add work and schedule it.
 - **BitTorrent** — v1/v2 magnets and `.torrent` sources through a bundled Transmission
   daemon, with per-file selection and per-torrent caps. Windows x64 packages.
 - **Media pipeline** — a dedicated yt-dlp/FFmpeg path that selects streams, stages

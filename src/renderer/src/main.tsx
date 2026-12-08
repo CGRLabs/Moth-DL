@@ -1,3 +1,5 @@
+import './moth-browser-stub'
+import './visual-review'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App.js'

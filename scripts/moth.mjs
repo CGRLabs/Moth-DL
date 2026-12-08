@@ -12,6 +12,13 @@
  *   node scripts/moth.mjs list
  *   node scripts/moth.mjs get <id>
  *   node scripts/moth.mjs pause|resume|retry|cancel <id>
+ *   node scripts/moth.mjs plan list
+ *   node scripts/moth.mjs plan create --downloads=id1,id2 [--start=iso] [--duration=minutes] [--mode=window|focus] [--name=n] [--strategy=queue-order|smallest-first] [--end-action=continue|pause]
+ *   node scripts/moth.mjs plan focus --downloads=id1,id2 [--duration=minutes] [--name=n]
+ *   node scripts/moth.mjs plan cancel|remove <plan-id>
+ *   node scripts/moth.mjs hf status
+ *   node scripts/moth.mjs hf inspect <huggingface-url>
+ *   node scripts/moth.mjs hf download <huggingface-url> --paths=file1,file2 [--focus] [--duration=minutes]
  *   node scripts/moth.mjs wait <id> [--timeout ms]
  *   node scripts/moth.mjs logs [--lines <n>]
  *   node scripts/moth.mjs doctor
@@ -144,7 +151,8 @@ async function callJson(port, token, path, init) {
   })
   const body = await response.json().catch(() => ({}))
   if (!response.ok || body.ok === false) {
-    throw new Error(body.error || `HTTP ${response.status} from ${path}`)
+    const message = typeof body.error === 'string' ? body.error : body.error?.message
+    throw new Error(message || `HTTP ${response.status} from ${path}`)
   }
   return body
 }
@@ -192,7 +200,7 @@ async function waitFor(port, token, id, timeoutMs) {
 }
 
 async function main() {
-  const [command, positional] = process.argv.slice(2).filter((a) => !a.startsWith('--'))
+  const [command, positional, ...rest] = process.argv.slice(2).filter((a) => !a.startsWith('--'))
   const profile = argValue('profile') ?? realProfileDir()
 
   if (command === 'boot') {
@@ -321,6 +329,111 @@ async function main() {
       })
     })
     return void out(body)
+  }
+
+  if (command === 'plan') {
+    if (positional === 'list') {
+      return void out(await callJson(port, token, '/api/v1/plans'))
+    }
+    if (positional === 'create' || positional === 'focus') {
+      const ids = argValue('downloads')
+      const downloadIds = (ids ?? '').split(',').map((id) => id.trim()).filter(Boolean)
+      if (downloadIds.length === 0) return void fail('plan create needs --downloads=id1,id2')
+      const mode = positional === 'focus' ? 'focus' : (argValue('mode') ?? 'window')
+      if (mode !== 'window' && mode !== 'focus') return void fail('mode must be window or focus')
+      const strategy = argValue('strategy') ?? 'queue-order'
+      if (strategy !== 'queue-order' && strategy !== 'smallest-first') {
+        return void fail('strategy must be queue-order or smallest-first')
+      }
+      const endAction = argValue('end-action') ?? 'continue'
+      if (endAction !== 'continue' && endAction !== 'pause') {
+        return void fail('end-action must be continue or pause')
+      }
+      const duration = Number(argValue('duration') ?? (mode === 'focus' ? 60 : 480))
+      if (!Number.isInteger(duration) || duration < 1 || duration > 43_200) {
+        return void fail('duration must be an integer from 1 to 43200 minutes')
+      }
+      const startRaw = argValue('start')
+      let startsAt = Date.now()
+      if (startRaw !== undefined) {
+        startsAt = new Date(startRaw).getTime()
+        if (!Number.isFinite(startsAt)) return void fail('start must be an ISO 8601 date/time')
+      } else if (mode === 'window') {
+        startsAt = Date.now() + 5 * 60_000
+      }
+      const body = {
+        name: argValue('name') ?? (mode === 'focus' ? 'Focus session' : 'Run window'),
+        downloadIds,
+        startsAt,
+        durationMinutes: duration,
+        mode,
+        strategy,
+        endAction
+      }
+      return void out(await callJson(port, token, '/api/v1/plans', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body)
+      }))
+    }
+    if (positional === 'cancel' || positional === 'remove') {
+      const id = rest[0]
+      if (!id) return void fail(`plan ${positional} needs a plan id`)
+      const path = `/api/v1/plans/${encodeURIComponent(id)}${positional === 'cancel' ? '/cancel' : ''}`
+      return void out(await callJson(port, token, path, {
+        method: positional === 'remove' ? 'DELETE' : 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}'
+      }))
+    }
+    return void fail('plan needs list, create, focus, cancel, or remove')
+  }
+
+  if (command === 'hf') {
+    if (positional === 'status') {
+      return void out(await callJson(port, token, '/api/v1/huggingface/status'))
+    }
+    if (positional === 'inspect') {
+      const target = rest[0] ?? argValue('url')
+      if (!target) return void fail('hf inspect needs a Hugging Face URL')
+      return void out(await callJson(port, token, '/api/v1/huggingface/inspect', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ url: target })
+      }))
+    }
+    if (positional === 'download') {
+      const target = rest[0] ?? argValue('url')
+      if (!target) return void fail('hf download needs a Hugging Face URL')
+      const paths = (argValue('paths') ?? '').split(',').map((path) => path.trim()).filter(Boolean)
+      if (paths.length === 0) return void fail('hf download needs --paths=repo/path,repo/path')
+      const duration = Number(argValue('duration') ?? 480)
+      if (!Number.isInteger(duration) || duration < 1 || duration > 43200) {
+        return void fail('duration must be an integer from 1 to 43200 minutes')
+      }
+      const body = {
+        url: target,
+        paths,
+        ...(hasFlag('focus')
+          ? {
+              plan: {
+                name: argValue('name') ?? 'Hugging Face focus',
+                startsAt: Date.now(),
+                durationMinutes: duration,
+                mode: 'focus',
+                strategy: 'queue-order',
+                endAction: 'continue'
+              }
+            }
+          : {})
+      }
+      return void out(await callJson(port, token, '/api/v1/huggingface/download', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body)
+      }))
+    }
+    return void fail('hf needs status, inspect, or download')
   }
 
   if (command === 'list') {

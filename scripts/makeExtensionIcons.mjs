@@ -15,14 +15,15 @@ const extRoot = join(here, '..', 'browser-extension')
 const resources = join(here, '..', 'resources')
 
 const { decodePng } = await import('./pngDecoder.mjs')
-const { downscaleBox, encodePng, SIZES } = await import('./iconEncoder.mjs')
+const { cropToSquareContent, downscaleBox, encodePng, SIZES } = await import('./iconEncoder.mjs')
 
-const source = decodePng(readFileSync(join(resources, 'newmothicon.png')))
-if (source.width !== source.height) {
+const decoded = decodePng(readFileSync(join(resources, 'newmothicon.png')))
+if (decoded.width !== decoded.height) {
   throw new Error(
-    `makeExtensionIcons: brand source must be square (got ${source.width}x${source.height})`
+    `makeExtensionIcons: brand source must be square (got ${decoded.width}x${decoded.height})`
   )
 }
+const source = cropToSquareContent(decoded)
 
 for (const target of ['chrome', 'firefox']) {
   for (const size of SIZES) {

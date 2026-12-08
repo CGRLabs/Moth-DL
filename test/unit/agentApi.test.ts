@@ -84,6 +84,79 @@ async function startApi(): Promise<{ port: number; api: AgentApi }> {
     resume: async () => item,
     retry: () => item,
     cancel: async () => ({ ...item, status: 'canceled' }),
+    hfStatus: () => ({
+      connected: false,
+      username: null,
+      tokenType: null,
+      validatedAt: null,
+      persisted: false,
+      message: null
+    }),
+    hfInspect: async (url) => ({
+      ref: {
+        kind: 'dataset' as const,
+        owner: 'Vyber07',
+        repo: 'cyber-security',
+        revision: 'main',
+        treePath: '',
+        sourceUrl: url
+      },
+      title: 'Vyber07/cyber-security',
+      gated: true,
+      files: [{
+        path: 'README.md',
+        name: 'README.md',
+        size: 1024,
+        extension: 'md',
+        storage: 'git' as const,
+        lfsOid: null,
+        xetHash: null,
+        quantization: null,
+        shard: null
+      }],
+      folders: [],
+      truncated: false,
+      totalSize: 1024,
+      fetchedAt: Date.now(),
+      note: 'Gated repository'
+    }),
+    hfDownload: async (request) => {
+      const downloads = request.paths.map((path) => ({
+        id: `hf-${path}`,
+        filename: path.split('/').at(-1) ?? 'file',
+        fileSize: 1024,
+        acceptRanges: true
+      }))
+      return {
+        downloads,
+        plans: request.plan
+          ? [{
+              ...request.plan,
+              id: 'hf-plan',
+              downloadIds: downloads.map((download) => download.id),
+              status: 'scheduled' as const,
+              createdAt: Date.now(),
+              endedAt: null
+            }]
+          : []
+      }
+    },
+    plans: () => [],
+    createPlan: (request) => [{
+      id: 'plan-1',
+      name: request.name,
+      downloadIds: request.downloadIds,
+      startsAt: request.startsAt,
+      durationMinutes: request.durationMinutes,
+      mode: request.mode,
+      strategy: request.strategy,
+      endAction: request.endAction,
+      status: 'scheduled',
+      createdAt: Date.now(),
+      endedAt: null
+    }],
+    cancelPlan: () => [],
+    removePlan: () => [],
     logs: async (lines) => [`requested ${lines} lines`],
     rescan: async (id) => ({
       repaired: id ? [id] : [],
@@ -298,6 +371,63 @@ describe('agent control API', () => {
     expect(JSON.parse(repair.stdout)).toMatchObject({
       ok: true,
       data: { repaired: ['agent-api-download-1'], failed: [] }
+    })
+  })
+
+  it('creates and cancels run plans through the CLI', async () => {
+    const { port } = await startApi()
+    const env = {
+      ...process.env,
+      MOTH_API_TOKEN: 'a'.repeat(64),
+      MOTH_API_URL: `http://127.0.0.1:${port}`
+    }
+    const created = await execFileAsync(process.execPath, [
+      'scripts/moth.mjs', 'plan', 'focus',
+      '--downloads=agent-api-download-1', '--duration=15', '--name=Quick focus'
+    ], { env })
+    expect(JSON.parse(created.stdout)).toMatchObject({
+      ok: true,
+      data: [{ mode: 'focus', name: 'Quick focus', durationMinutes: 15, status: 'scheduled' }]
+    })
+
+    const canceled = await execFileAsync(
+      process.execPath,
+      ['scripts/moth.mjs', 'plan', 'cancel', 'plan-1'],
+      { env }
+    )
+    expect(JSON.parse(canceled.stdout)).toMatchObject({ ok: true, data: [] })
+  })
+
+  it('inspects and downloads Hugging Face selections through the CLI', async () => {
+    const { port } = await startApi()
+    const env = {
+      ...process.env,
+      MOTH_API_TOKEN: 'a'.repeat(64),
+      MOTH_API_URL: `http://127.0.0.1:${port}`
+    }
+    const status = await execFileAsync(process.execPath, ['scripts/moth.mjs', 'hf', 'status'], { env })
+    expect(JSON.parse(status.stdout)).toMatchObject({ ok: true, data: { connected: false } })
+
+    const inspected = await execFileAsync(process.execPath, [
+      'scripts/moth.mjs', 'hf', 'inspect',
+      'https://huggingface.co/datasets/Vyber07/cyber-security'
+    ], { env })
+    expect(JSON.parse(inspected.stdout)).toMatchObject({
+      ok: true,
+      data: { gated: true, files: [{ path: 'README.md' }] }
+    })
+
+    const downloaded = await execFileAsync(process.execPath, [
+      'scripts/moth.mjs', 'hf', 'download',
+      'https://huggingface.co/datasets/Vyber07/cyber-security',
+      '--paths=README.md', '--focus', '--duration=30'
+    ], { env })
+    expect(JSON.parse(downloaded.stdout)).toMatchObject({
+      ok: true,
+      data: {
+        downloads: [{ id: 'hf-README.md' }],
+        plans: [{ mode: 'focus', durationMinutes: 30 }]
+      }
     })
   })
 

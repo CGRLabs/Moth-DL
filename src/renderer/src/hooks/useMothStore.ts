@@ -14,14 +14,26 @@ import type {
   DownloadId,
   DownloadSnapshot,
   EngineStats,
+  QueuePlan,
   SpeedSample
 } from '@shared/types.js'
 import type { DownloadProgressEvent, RecoveryReportEvent } from '@shared/ipc.js'
+import {
+  describeTerminalCounts,
+  emptyTerminalCounts,
+  type CompletionNoticeContent,
+  type TerminalCounts
+} from '@shared/completionNotice.js'
 
 export interface Toast {
   id: number
   kind: 'success' | 'error' | 'info'
   message: string
+}
+
+/** Sticky terminal notice: unlike a toast, it waits for the user to dismiss it. */
+export interface CompletionNotice extends CompletionNoticeContent {
+  id: number
 }
 
 export interface MothStore {
@@ -31,7 +43,9 @@ export interface MothStore {
   stats: EngineStats | null
   samples: SpeedSample[]
   recovery: RecoveryReportEvent | null
+  plans: QueuePlan[]
   toasts: Toast[]
+  completionNotice: CompletionNotice | null
   loading: boolean
   /** Sum of live per-download connections from the latest progress events. */
   activeConnections: number
@@ -39,13 +53,15 @@ export interface MothStore {
   connectionsById: ReadonlyMap<DownloadId, number>
   refresh: () => Promise<void>
   dismissToast: (id: number) => void
+  dismissCompletionNotice: () => void
   notify: (kind: Toast['kind'], message: string) => void
   /** Applies a progress event to the local cache without waiting for a list reload. */
   applyProgress: (event: DownloadProgressEvent) => void
 }
 
 let toastSeq = 0
-const TERMINAL_TOAST_WINDOW_MS = 1500
+let noticeSeq = 0
+const TERMINAL_NOTICE_WINDOW_MS = 1500
 
 export function useMothStore(): MothStore {
   const [downloads, setDownloads] = useState<DownloadSnapshot[]>([])
@@ -53,16 +69,22 @@ export function useMothStore(): MothStore {
   const [stats, setStats] = useState<EngineStats | null>(null)
   const [samples, setSamples] = useState<SpeedSample[]>([])
   const [recovery, setRecovery] = useState<RecoveryReportEvent | null>(null)
+  const [plans, setPlans] = useState<QueuePlan[]>([])
   const [toasts, setToasts] = useState<Toast[]>([])
+  const [completionNotice, setCompletionNotice] = useState<CompletionNotice | null>(null)
   const [loading, setLoading] = useState(true)
   const [activeConnections, setActiveConnections] = useState(0)
+
+  // Kept in a ref so terminal events do not re-subscribe on every settings change.
+  const settingsRef = useRef(settings)
+  settingsRef.current = settings
 
   // Latest per-download connection count, keyed by download id. Updated by
   // every progress event; the visible total is recomputed on flush so the
   // live bar and the rows can never disagree by more than a frame.
   const connections = useRef(new Map<DownloadId, number>())
-  const terminalToast = useRef({ completed: 0, failed: 0, firstFilename: '', firstFailure: '' })
-  const terminalToastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const terminalCounts = useRef<TerminalCounts>(emptyTerminalCounts())
+  const terminalTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Progress arrives far more often than React should re-render, so updates are
   // staged in a ref and flushed on an animation frame.
@@ -77,31 +99,32 @@ export function useMothStore(): MothStore {
     }, kind === 'error' ? 7000 : 4000)
   }, [])
 
-  const notifyTerminal = useCallback(
-    (kind: 'success' | 'error', detail: string) => {
-      if (kind === 'success') {
-        terminalToast.current.completed += 1
-        if (!terminalToast.current.firstFilename) terminalToast.current.firstFilename = detail
-      } else {
-        terminalToast.current.failed += 1
-        if (!terminalToast.current.firstFailure) terminalToast.current.firstFailure = detail
-      }
-      if (terminalToastTimer.current) return
-      terminalToastTimer.current = setTimeout(() => {
-        terminalToastTimer.current = null
-        const { completed, failed, firstFilename, firstFailure } = terminalToast.current
-        terminalToast.current = { completed: 0, failed: 0, firstFilename: '', firstFailure: '' }
-        if (completed === 1 && failed === 0) notify('success', `${firstFilename} finished`)
-        else if (completed === 0 && failed === 1) notify('error', firstFailure)
-        else notify(failed > 0 ? 'error' : 'success', `${completed} completed, ${failed} failed`)
-      }, TERMINAL_TOAST_WINDOW_MS)
-    },
-    [notify]
-  )
+  const queueTerminalNotice = useCallback((kind: 'success' | 'error', detail: string) => {
+    // The sticky banner is deliberately independent of the OS toast switch;
+    // it still honours the explicit "notify on completion" preference.
+    if (settingsRef.current?.notifyOnDownloadComplete === false) return
+    const counts = terminalCounts.current
+    if (kind === 'success') {
+      counts.completed += 1
+      if (!counts.firstCompleted) counts.firstCompleted = detail
+    } else {
+      counts.failed += 1
+      if (!counts.firstFailure) counts.firstFailure = detail
+    }
+    if (terminalTimer.current) return
+    terminalTimer.current = setTimeout(() => {
+      terminalTimer.current = null
+      terminalCounts.current = emptyTerminalCounts()
+      const content = describeTerminalCounts(counts)
+      setCompletionNotice({ id: ++noticeSeq, ...content })
+    }, TERMINAL_NOTICE_WINDOW_MS)
+  }, [])
 
   const dismissToast = useCallback((id: number) => {
     setToasts((current) => current.filter((toast) => toast.id !== id))
   }, [])
+
+  const dismissCompletionNotice = useCallback(() => setCompletionNotice(null), [])
 
   const flush = useCallback(() => {
     frame.current = null
@@ -161,13 +184,15 @@ export function useMothStore(): MothStore {
     let cancelled = false
     void (async () => {
       try {
-        const [list, loaded] = await Promise.all([
+        const [list, loaded, savedPlans] = await Promise.all([
           window.moth.invoke.listDownloads(),
-          window.moth.invoke.getSettings()
+          window.moth.invoke.getSettings(),
+          window.moth.invoke.listQueuePlans()
         ])
         if (cancelled) return
         setDownloads(list)
         setSettings(loaded)
+        setPlans(savedPlans)
       } catch (err) {
         if (!cancelled) notify('error', `Startup failed: ${describe(err)}`)
       } finally {
@@ -233,8 +258,10 @@ export function useMothStore(): MothStore {
 
     const offSettings = api.on.settingsChanged((next) => setSettings(next))
 
+    const offPlans = api.on.queuePlansChanged(setPlans)
+
     const offFinished = api.on.downloadFinished((payload) => {
-      notifyTerminal('success', payload.filename)
+      queueTerminalNotice('success', payload.filename)
       connections.current.delete(payload.id)
       setActiveConnections(
         [...connections.current.values()].reduce((sum, count) => sum + count, 0)
@@ -247,7 +274,7 @@ export function useMothStore(): MothStore {
     })
 
     const offFailed = api.on.downloadFailed((payload) => {
-      notifyTerminal('error', payload.message)
+      queueTerminalNotice('error', payload.message)
     })
 
     const offRecovery = api.on.recoveryReport((report) => {
@@ -273,18 +300,19 @@ export function useMothStore(): MothStore {
       offStats()
       offSpeed()
       offSettings()
+      offPlans()
       offFinished()
       offFailed()
       offRecovery()
       offMedia()
     }
-  }, [applyProgress, notify, notifyTerminal])
+  }, [applyProgress, notify, queueTerminalNotice])
 
   // Cancel a pending frame on unmount so no state update lands after teardown.
   useEffect(
     () => () => {
       if (frame.current !== null) cancelAnimationFrame(frame.current)
-      if (terminalToastTimer.current) clearTimeout(terminalToastTimer.current)
+      if (terminalTimer.current) clearTimeout(terminalTimer.current)
     },
     []
   )
@@ -298,12 +326,15 @@ export function useMothStore(): MothStore {
     stats,
     samples,
     recovery,
+    plans,
     toasts,
+    completionNotice,
     loading,
     activeConnections,
     connectionsById: connections.current,
     refresh,
     dismissToast,
+    dismissCompletionNotice,
     notify,
     applyProgress
   }

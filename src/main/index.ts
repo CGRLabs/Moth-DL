@@ -14,20 +14,27 @@
  * like a hang.
  */
 
-import { app, BrowserWindow, ipcMain, nativeTheme, protocol, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeTheme, Notification, protocol, shell } from 'electron'
 import { join, dirname, resolve } from 'node:path'
 import { mkdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { DB_FILE_NAME, LOG_DIR_NAME, LOG_FILE_NAME, PARTIAL_DIR_NAME } from '@shared/constants.js'
-import type { AddDownloadRequest, DownloadId } from '@shared/types.js'
+import {
+  APP_USER_MODEL_ID,
+  DB_FILE_NAME,
+  LOG_DIR_NAME,
+  LOG_FILE_NAME,
+  PARTIAL_DIR_NAME
+} from '@shared/constants.js'
+import type { AddDownloadRequest, AddDownloadResult, DownloadId } from '@shared/types.js'
 import { assertSqliteAvailable, openDatabase, type Database } from './db/driver.js'
 import { migrate } from './db/schema.js'
 import { createRepositories, type Repositories } from './db/repositories.js'
 import { SettingsStore } from './core/settingsStore.js'
 import { DownloadEngine } from './core/engine.js'
 import { flushLogs, getLogger, initLogging, setLogLevel, shutdownLogging } from './util/logger.js'
+import { EngineError } from './util/errors.js'
 import { registerIpcHandlers, setIpcShuttingDown } from './ipc/handlers.js'
 import { EventBridge } from './ipc/bridge.js'
 import { createTray, applyNativeTheme, type TrayController } from './tray.js'
@@ -38,12 +45,29 @@ import { initDeepLink, registerProtocol } from './protocol/index.js'
 import { configureVideoCapture } from './video/index.js'
 import { ARTWORK_PROTOCOL_BASE, registerMediaIpc } from './ipc/mediaHandlers.js'
 import { closeAgents } from './net/httpClient.js'
+import { huggingFaceDownloadRequests, inspectHuggingFace, preflightHuggingFaceFile } from './huggingFace/service.js'
+import { HuggingFaceAuthStore } from './huggingFace/authStore.js'
 import { ensureDir, resolveWithin } from './util/paths.js'
 
 const log = getLogger('main')
 
 const currentDir = dirname(fileURLToPath(import.meta.url))
 app.setName('Moth Download Manager')
+// Without an explicit ID Windows attributes our toasts to a generic Electron
+// app, which is easier for Focus Assist / Action Center to suppress.
+app.setAppUserModelId(APP_USER_MODEL_ID)
+// Dev-only override: lets a second instance use an isolated profile while an
+// already-running packaged app owns the real one.
+const devUserData = process.env['MOTH_USER_DATA_DIR']
+if (devUserData) app.setPath('userData', resolve(devUserData))
+if (process.env['MOTH_DISABLE_GPU'] === '1') {
+  // Tool-run dev instances often lack a usable GPU sandbox; keep the second
+  // instance alive without touching the packaged app's GPU settings.
+  app.commandLine.appendSwitch('disable-gpu')
+  app.commandLine.appendSwitch('disable-gpu-sandbox')
+  app.commandLine.appendSwitch('no-sandbox')
+  app.disableHardwareAcceleration()
+}
 
 let mainWindow: BrowserWindow | null = null
 let tray: TrayController | null = null
@@ -51,6 +75,7 @@ let database: Database | null = null
 let engine: DownloadEngine | null = null
 let ingest: IngestManager | null = null
 let media: MediaService | null = null
+let hfAuth: HuggingFaceAuthStore | null = null
 let bridge: EventBridge | null = null
 let isQuitting = false
 
@@ -245,6 +270,8 @@ function showWindow(): void {
 
 async function bootstrap(): Promise<void> {
   const paths = resolvePaths()
+  hfAuth = new HuggingFaceAuthStore(paths.userData)
+  await hfAuth.load()
 
   // 1. Logging first, so failures during the rest of startup are recorded.
   const bootstrapLogger = await initLogging({
@@ -265,6 +292,10 @@ async function bootstrap(): Promise<void> {
     version: app.getVersion(),
     electron: process.versions.electron,
     node: process.versions.node
+  })
+  bootstrapLogger.info('Desktop notifications', {
+    supported: Notification.isSupported(),
+    appUserModelId: APP_USER_MODEL_ID
   })
 
   // 2. Database.
@@ -311,6 +342,7 @@ async function bootstrap(): Promise<void> {
   // 5. Engine, IPC, bridge.
   engine = new DownloadEngine(repos, settings, database, paths.userData, resolveResourcesPath())
   engine.setGlobalSpeedLimit(settings.get().globalSpeedLimit)
+  engine.setRequestAuthProvider((url) => hfAuth?.authHeaders(url) ?? null)
 
   // 5b. Video-capture helpers (download-on-demand into userData/bin) and the
   // `moth://` deep link that cold-starts the app from the browser. Both are
@@ -353,6 +385,7 @@ async function bootstrap(): Promise<void> {
     settings,
     repos,
     db: database,
+    hfAuth,
     getWindow: () => mainWindow,
     getPaths: () => ({
       userData: paths.userData,
@@ -426,6 +459,54 @@ async function bootstrap(): Promise<void> {
       cancel: (id) => {
         if (!engine) throw new Error('Download engine is not ready')
         return engine.cancel(id)
+      },
+      hfStatus: () => hfAuth?.status() ?? {
+        connected: false,
+        username: null,
+        tokenType: null,
+        validatedAt: null,
+        persisted: false,
+        message: null
+      },
+      hfInspect: async (url) => {
+        if (!settings.get().huggingFaceIntegration) {
+          throw new EngineError({ code: 'PRECONDITION_FAILED', message: 'Hugging Face integration is disabled', retryable: false })
+        }
+        return inspectHuggingFace(url, hfAuth?.getToken() ?? null)
+      },
+      hfDownload: async (request) => {
+        if (!settings.get().huggingFaceIntegration) {
+          throw new EngineError({ code: 'PRECONDITION_FAILED', message: 'Hugging Face integration is disabled', retryable: false })
+        }
+        if (!engine) throw new Error('Download engine is not ready')
+        const token = hfAuth?.getToken() ?? null
+        const inspection = await inspectHuggingFace(request.url, token)
+        const requests = huggingFaceDownloadRequests(inspection, request.paths)
+        if (requests[0]) await preflightHuggingFaceFile(requests[0].url, token)
+        const downloads: AddDownloadResult[] = []
+        for (const addRequest of requests) {
+          downloads.push(await engine.add(addRequest))
+        }
+        const plans = request.plan
+          ? engine.createQueuePlan({ ...request.plan, downloadIds: downloads.map((item) => item.id) })
+          : []
+        return { downloads, plans }
+      },
+      plans: () => {
+        if (!engine) throw new Error('Download engine is not ready')
+        return engine.listQueuePlans()
+      },
+      createPlan: (request) => {
+        if (!engine) throw new Error('Download engine is not ready')
+        return engine.createQueuePlan(request)
+      },
+      cancelPlan: (id) => {
+        if (!engine) throw new Error('Download engine is not ready')
+        return engine.cancelQueuePlan(id)
+      },
+      removePlan: (id) => {
+        if (!engine) throw new Error('Download engine is not ready')
+        return engine.removeQueuePlan(id)
       },
       logs: async (lines) => {
         const content = await readFile(join(paths.logs, LOG_FILE_NAME), 'utf8').catch((err: unknown) => {

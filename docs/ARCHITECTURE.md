@@ -204,7 +204,7 @@ whole download is retried.
 
 ### Persistent queue plans
 
-Queue plans are optional one-off windows persisted in SQLite. The engine owns
+Queue plans are optional one-off runs persisted in SQLite. The engine owns
 their start/end transitions and evaluates them on the same scheduler that
 handles scheduled downloads, so closing and reopening the app does not lose a
 future plan. A scheduled plan reserves its selected queued/paused downloads
@@ -212,13 +212,50 @@ from the ordinary queue until its window begins. While running, the selected
 items are ordered either by existing queue priority or by known file size
 (smallest first); the global concurrency and speed limits remain authoritative.
 
-Only one plan may occupy any given time window, and a download cannot be
-reserved by two pending plans. At the window end, the plan either pauses
-unfinished members or releases them to normal queue ordering. The plan feature
-does not allocate bandwidth between transfers and makes no completion-time
-guarantee. If the app restarts during an active plan, the engine re-queues
+There are two modes. A **window** plan prioritises its selected downloads but
+lets other queued work use free slots. A **focus** plan also holds other queued
+work back: `pumpQueue()` only starts selected downloads while it runs. Neither
+mode pauses a transfer that is already active, and neither allocates bandwidth
+or guarantees completion time.
+
+Two plans may overlap in time when their download sets are disjoint and neither
+is a focus plan, because the only thing they contend for is queue position. A
+focus plan owns the whole queue for its window, so it rejects any overlapping
+plan; a download can never be reserved by two pending plans. At the window end,
+the plan either pauses unfinished members or releases them to normal queue
+ordering. If the app restarts during an active plan, the engine re-queues
 interrupted selected items after recovery; a plan that expired while the app
 was closed applies its configured end action on startup.
+
+The authenticated loopback API exposes the same plan engine to
+`scripts/moth.mjs` and the MCP server, so an AI assistant can create, list,
+cancel, and remove plans without going through the UI.
+
+### Hugging Face metadata
+
+The dedicated Hugging Face browser is a metadata layer, not a second download
+engine. `main/huggingFace/service.ts` parses model and dataset URLs, fetches the
+repository metadata and one folder's tree from the public Hugging Face API, and
+returns files and folders with sizes, LFS/Xet markers, inferred quantization,
+and shard positions. It never fetches file bytes and never accepts a repository
+agreement on the user's behalf.
+
+The renderer keeps selection local until the user commits. A batch then becomes
+ordinary `AddDownloadRequest` objects pinned to the inspected revision, with
+LFS OIDs used as expected SHA-256 checksums when available. The optional focus
+session is created through the same plan engine. The section is controlled by
+`huggingFaceIntegration` (default on); when off, the UI entry disappears and
+both IPC and agent endpoints refuse the request.
+
+Hugging Face authentication is a main-process concern. A token is validated
+against the account API and stored with Electron `safeStorage`; when the OS
+vault is unavailable the token is memory-only. `TaskContext.authHeaders`
+resolves credentials at request time, so the token is never persisted on a
+download row. It is sent only to `huggingface.co`; the normal cross-origin
+redirect stripping leaves the signed CDN URL unauthenticated. A one-byte
+preflight before staging a batch turns a repository-level permission failure
+into one actionable error instead of hundreds of doomed downloads. Agents can
+read `moth hf status`, but connecting always happens in the app UI.
 
 ### Queue priority
 

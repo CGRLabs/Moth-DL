@@ -19,6 +19,7 @@ import type {
   ErrorCode,
   QueuePlan,
   QueuePlanEndAction,
+  QueuePlanMode,
   QueuePlanStatus,
   QueuePlanStrategy,
   YouTubeVideoOutput,
@@ -27,6 +28,15 @@ import type {
 import type { Database, Row, SqlValue } from './driver.js'
 import { getLogger } from '../util/logger.js'
 import { MediaRepository } from './mediaRepository.js'
+import type {
+  HuggingFaceDiffCounts,
+  HuggingFaceDiffStatus,
+  HuggingFaceFile,
+  HuggingFaceRepoRef,
+  HuggingFaceSavedRepoSummary
+} from '@shared/huggingFace.js'
+import { huggingFaceRepoUrl } from '@shared/huggingFace.js'
+import { randomUUID } from 'node:crypto'
 
 const log = getLogger('db.repo')
 
@@ -671,13 +681,14 @@ export class QueuePlanRepository {
   insert(plan: QueuePlan): void {
     this.db.run(
       `INSERT INTO queue_plans
-        (id, name, download_ids, starts_at, duration_minutes, strategy, end_action, status, created_at, ended_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id, name, download_ids, starts_at, duration_minutes, mode, strategy, end_action, status, created_at, ended_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       plan.id,
       plan.name,
       JSON.stringify(plan.downloadIds),
       plan.startsAt,
       plan.durationMinutes,
+      plan.mode,
       plan.strategy,
       plan.endAction,
       plan.status,
@@ -716,6 +727,7 @@ function rowToQueuePlan(row: Row): QueuePlan | null {
   const id = str(row.id)
   const name = str(row.name)
   const status = str(row.status)
+  const mode = str(row.mode, 'window')
   const strategy = str(row.strategy)
   const endAction = str(row.end_action)
   let downloadIds: unknown
@@ -731,6 +743,7 @@ function rowToQueuePlan(row: Row): QueuePlan | null {
     !Array.isArray(downloadIds) ||
     !downloadIds.every((value) => typeof value === 'string') ||
     !['scheduled', 'running', 'completed', 'canceled'].includes(status) ||
+    !['window', 'focus'].includes(mode) ||
     !['queue-order', 'smallest-first'].includes(strategy) ||
     !['pause', 'continue'].includes(endAction)
   ) {
@@ -743,6 +756,7 @@ function rowToQueuePlan(row: Row): QueuePlan | null {
     downloadIds,
     startsAt: num(row.starts_at),
     durationMinutes: num(row.duration_minutes),
+    mode: mode as QueuePlanMode,
     strategy: strategy as QueuePlanStrategy,
     endAction: endAction as QueuePlanEndAction,
     status: status as QueuePlanStatus,

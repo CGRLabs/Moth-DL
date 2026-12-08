@@ -258,6 +258,12 @@ export interface EngineStats {
 export type QueuePlanStrategy = 'queue-order' | 'smallest-first'
 export type QueuePlanEndAction = 'pause' | 'continue'
 export type QueuePlanStatus = 'scheduled' | 'running' | 'completed' | 'canceled'
+/**
+ * `window` prioritises the selected downloads; other queued work may still run.
+ * `focus` also holds back other queued work until the plan ends. Transfers that
+ * are already running are never paused by either mode.
+ */
+export type QueuePlanMode = 'window' | 'focus'
 
 /** One user-configured, one-off queue run. Times are persisted as epoch milliseconds. */
 export interface QueuePlan {
@@ -266,6 +272,7 @@ export interface QueuePlan {
   downloadIds: DownloadId[]
   startsAt: number
   durationMinutes: number
+  mode: QueuePlanMode
   strategy: QueuePlanStrategy
   endAction: QueuePlanEndAction
   status: QueuePlanStatus
@@ -275,7 +282,7 @@ export interface QueuePlan {
 
 export type CreateQueuePlanRequest = Pick<
   QueuePlan,
-  'name' | 'downloadIds' | 'startsAt' | 'durationMinutes' | 'strategy' | 'endAction'
+  'name' | 'downloadIds' | 'startsAt' | 'durationMinutes' | 'mode' | 'strategy' | 'endAction'
 >
 
 export interface AppSettings {
@@ -307,6 +314,8 @@ export interface AppSettings {
   maxSpeedHistoryPoints: number
   /** Accept download requests from the companion browser extension. */
   browserIntegration: boolean
+  /** Enables the dedicated Hugging Face section and HF-aware URL handling. */
+  huggingFaceIntegration: boolean
   /** Loopback port the extension posts to. */
   ingestPort: number
   /** Shared secret the extension must present. Generated on first run. */

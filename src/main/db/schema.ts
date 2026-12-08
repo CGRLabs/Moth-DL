@@ -275,6 +275,52 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE downloads ADD COLUMN upload_speed_limit INTEGER;
       ALTER TABLE downloads ADD COLUMN torrent_files TEXT;
     `
+  },
+  {
+    version: 13,
+    name: 'queue_plan_mode',
+    sql: /* sql */ `
+      ALTER TABLE queue_plans
+        ADD COLUMN mode TEXT NOT NULL DEFAULT 'window'
+        CHECK (mode IN ('window', 'focus'));
+    `
+  },
+  {
+    version: 14,
+    name: 'huggingface_saved_repos',
+    sql: /* sql */ `
+      CREATE TABLE IF NOT EXISTS hf_repos (
+        id                TEXT PRIMARY KEY,
+        kind              TEXT NOT NULL CHECK (kind IN ('model', 'dataset')),
+        owner             TEXT NOT NULL,
+        repo              TEXT NOT NULL,
+        revision          TEXT NOT NULL,
+        title             TEXT NOT NULL,
+        created_at        INTEGER NOT NULL,
+        updated_at        INTEGER NOT NULL,
+        last_inspected_at INTEGER
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_hf_repos_identity ON hf_repos(kind, owner, repo);
+
+      CREATE TABLE IF NOT EXISTS hf_repo_files (
+        repo_id      TEXT NOT NULL REFERENCES hf_repos(id) ON DELETE CASCADE,
+        path         TEXT NOT NULL,
+        size         INTEGER NOT NULL,
+        storage      TEXT NOT NULL CHECK (storage IN ('git', 'lfs', 'xet')),
+        lfs_oid      TEXT,
+        xet_hash     TEXT,
+        status       TEXT NOT NULL CHECK (status IN ('new', 'changed', 'missing', 'known')),
+        seen_at      INTEGER NOT NULL,
+        PRIMARY KEY (repo_id, path)
+      );
+      CREATE INDEX IF NOT EXISTS idx_hf_repo_files_repo ON hf_repo_files(repo_id, status);
+
+      CREATE TABLE IF NOT EXISTS hf_selections (
+        repo_id    TEXT PRIMARY KEY REFERENCES hf_repos(id) ON DELETE CASCADE,
+        paths      TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+    `
   }
 ]
 
