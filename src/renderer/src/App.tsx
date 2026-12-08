@@ -253,9 +253,18 @@ export function App(): React.ReactElement {
     (id: string) => {
       const download = store.byId.get(id)
       if (!download) return
+      // Completed items may already have been moved elsewhere; don't ask the
+      // user to choose keep/delete for a file we can't reliably locate. Just
+      // remove it from the registry immediately.
+      if (download.status === 'completed') {
+        run('Remove', async () => {
+          await window.moth.invoke.removeDownload({ id, deleteFile: false })
+        })
+        return
+      }
       setRemovePrompt(download)
     },
-    [store]
+    [store, run]
   )
 
   const confirmRemove = useCallback(
